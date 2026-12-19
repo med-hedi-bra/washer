@@ -1,6 +1,9 @@
-// Thin wrapper around fetch. All calls go to /api/..., proxied to the Go API.
+// Thin wrapper around fetch. The browser calls the Go API directly (CORS is enabled on the API).
+// Default: same host as the page, port 8080 (localhost:8080 on your PC). Override with VITE_API_URL.
+export const API_URL = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8080`
+
 async function request(path, options = {}) {
-  const res = await fetch('/api' + path, {
+  const res = await fetch(API_URL + path, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   })

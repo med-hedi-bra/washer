@@ -35,7 +35,7 @@ Layers: handler → repository → Postgres. The handler holds a `*repository.DB
 - `ui` service: `node:22-alpine` running the Vite dev server on `5173` (`./ui` mounted for live reload). Dev-only setup; a production build would serve `vite build` output from nginx.
 - `pgadmin` service: `dpage/pgadmin4` on `5050`, dev-only, runs without a login screen. It registers the `db` server from `pgadmin/servers.json`; enter the DB password (`washer`) when connecting. Its state (saved password, settings) persists in the `pgadmin_data` volume (wiped by `make reset`). Takes ~1 min to start.
 - Ports: UI `5173`, API `8080`, Postgres `5432`, pgAdmin `5050`.
-- The browser only talks to the UI origin: requests to `/api/*` are proxied by Vite to `http://api:8080/*` (prefix stripped), so no CORS is needed on the API.
+- The browser calls the Go API directly (`ui/src/api.js`: `http://<page host>:8080`, i.e. `localhost:8080` on the dev PC; override with `VITE_API_URL`). There is no Vite proxy. The API therefore has a CORS middleware (`cors` in `handler.go`, `Access-Control-Allow-Origin: *`, dev only: no auth/cookies; restrict before going public).
 
 ## Data model (GORM structs in `api/internal/model/model.go`; equivalent SQL shown for reference)
 ```sql
