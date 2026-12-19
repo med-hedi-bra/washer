@@ -1,0 +1,117 @@
+# Washer: EDD (engineering design)
+
+## Stack
+- Go 1.25 (pgx requires it; method+wildcard patterns in `http.ServeMux`, e.g. `"GET /laundromats/{id}"`, read with `r.PathValue("id")`).
+- GORM (`gorm.io/gorm` + `gorm.io/driver/postgres`) for DB access and schema management (`AutoMigrate`). Third-party deps are limited to these; routing stays stdlib `net/http`.
+- API docs: hand-written OpenAPI 3 spec (`api/internal/docs/openapi.yaml`, embedded with `go:embed`), served at `/openapi.yaml`, with Swagger UI at `/docs` (UI assets load from the unpkg CDN, so the browser needs internet).
+- `log/slog` for logging, `encoding/json`.
+- Docker Compose for Postgres + API; all commands run through `make` (Docker).
+
+## Layout
+```
+washer-api/                    # repo root
+  docker-compose.yml           # db + api + ui + pgadmin (+ api-dev tools profile)
+  pgadmin/servers.json         # pre-registered DB connection for pgAdmin
+  Makefile                     # docker-based: up, down, reset, logs, build, vet
+  docs/PRD.md  docs/EDD.md
+  CLAUDE.md                    # guidance for Claude Code
+  ui/                          # React + Vite frontend (Dockerfile, src/App.jsx, src/api.js)
+  api/
+    Dockerfile  go.mod  go.sum
+    cmd/api/main.go            # config, db open, server start, graceful shutdown
+    internal/
+      config/config.go         # env: PORT, DATABASE_URL
+      repository/repository.go # GORM DB layer (Open + AutoMigrate, queries)
+      docs/                    # openapi.yaml + Swagger UI handlers
+      handler/                 # http handlers + routes + json helpers + middleware
+      model/model.go           # Laundromat, Machine, Status types + validation
+```
+Layers: handler → repository → Postgres. The handler holds a `*repository.DB` directly (no interface, kept simple on purpose; an interface can be added later when tests need a fake).
+
+## Runtime (Docker only)
+- `docker compose` services: `db` (postgres:16-alpine), `api` (built from `api/Dockerfile`, multi-stage, static binary).
+- `api-dev` (profile `tools`): `golang` image with `./api` mounted, used by `make vet` so no local Go is needed.
+- Schema: created/updated by GORM `AutoMigrate` on API startup (no SQL migration files). The API retries the DB connection at startup. `make reset` wipes the volume.
+- `ui` service: `node:22-alpine` running the Vite dev server on `5173` (`./ui` mounted for live reload). Dev-only setup; a production build would serve `vite build` output from nginx.
+- `pgadmin` service: `dpage/pgadmin4` on `5050`, dev-only, runs without a login screen. It registers the `db` server from `pgadmin/servers.json`; enter the DB password (`washer`) when connecting. Its state (saved password, settings) persists in the `pgadmin_data` volume (wiped by `make reset`). Takes ~1 min to start.
+- Ports: UI `5173`, API `8080`, Postgres `5432`, pgAdmin `5050`.
+- The browser only talks to the UI origin: requests to `/api/*` are proxied by Vite to `http://api:8080/*` (prefix stripped), so no CORS is needed on the API.
+
+## Data model (GORM structs in `api/internal/model/model.go`; equivalent SQL shown for reference)
+```sql
+CREATE TABLE laundromats (
+  id         BIGSERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  address    TEXT NOT NULL,
+  city       TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE machines (
+  id          BIGSERIAL PRIMARY KEY,
+  laundromat_id    BIGINT NOT NULL REFERENCES laundromats(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  type        TEXT NOT NULL CHECK (type IN ('washer','dryer')),
+  capacity_kg INT CHECK (capacity_kg > 0),
+  status      TEXT NOT NULL DEFAULT 'available'
+              CHECK (status IN ('available','in_use','out_of_service')),
+  status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (laundromat_id, name)
+);
+CREATE INDEX machines_laundromat_status_idx ON machines(laundromat_id, status);
+```
+AutoMigrate only adds tables/columns/indexes; it never drops or alters existing columns. Adopt a versioned migration tool before changing the schema in production.
+
+## API
+| Method & path | Body | Success | Errors |
+|---|---|---|---|
+| `POST /laundromats` | `{name,address,city}` | 201 laundromat | 400, 422 |
+| `GET /laundromats` | | 200 `[laundromat]` | |
+| `GET /laundromats/{id}` | | 200 laundromat | 404 |
+| `POST /laundromats/{id}/machines` | `{name,type,capacity_kg?}` | 201 machine | 404 laundromat, 409 duplicate name, 422 |
+| `GET /laundromats/{id}/machines?status=` | | 200 `[machine]` | 404, 422 bad status |
+| `GET /machines/{id}` | | 200 machine | 404 |
+| `PUT /machines/{id}` | `{name,type,capacity_kg?}` (full replace; status untouched) | 200 machine | 404, 409 duplicate name, 422 |
+| `PATCH /machines/{id}/status` | `{status}` | 200 machine | 404, 422 |
+| `GET /healthz` | | 200 `{"status":"ok"}` | 503 |
+| `GET /docs` | | Swagger UI | |
+| `GET /openapi.yaml` | | OpenAPI spec | |
+
+Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updated_at, created_at}`.
+
+## Key implementation notes
+- `routes.go` builds one `*http.ServeMux`, wrapped by middleware: request logging, panic recovery, `http.MaxBytesReader` (1 MB), and `Content-Type: application/json`.
+- Helpers: `writeJSON(w, code, v)`, `writeError(w, code, msg)`, `decodeJSON` with `DisallowUnknownFields`.
+- Every DB call uses `r.Context()` and a query timeout. Queries are parameterized.
+- GORM is opened with `TranslateError: true`: `gorm.ErrDuplicatedKey` → 409, `gorm.ErrForeignKeyViolated` / `gorm.ErrRecordNotFound` → 404.
+- `http.Server` has Read/Write/Idle timeouts. `main` handles SIGINT/SIGTERM with `server.Shutdown`.
+- Config from env: `PORT` (default 8080), `DATABASE_URL`.
+
+## Testing
+**TODO: tests are intentionally omitted for now (learning phase) and must be implemented later.** Planned:
+- Unit: validation in `model`; handlers via `httptest`. This will need a `Store` interface in `handler` (so a fake can replace `*repository.DB`) or a real test DB.
+- Integration: repository layer against real Postgres (compose DB, `TEST_DATABASE_URL`).
+- Add a `make test` target (`docker compose run --rm api-dev go test ./...`).
+
+## Status
+- Done: api (all v1 endpoints), GORM, OpenAPI + Swagger UI, Docker setup, `api/` + `ui/` split.
+- UI v1 done: list/create laundromats, list/create machines, filter by status, change status from a dropdown.
+- Not started: all automated tests (see Testing), UI production build.
+
+## Verification
+1. `make up`, then `make vet`.
+2. Walk through:
+```
+curl -XPOST localhost:8080/laundromats -d '{"name":"Laverie Centre","address":"1 rue X","city":"Lyon"}'
+curl -XPOST localhost:8080/laundromats/1/machines -d '{"name":"W1","type":"washer","capacity_kg":8}'
+curl localhost:8080/machines/1                      # status: available
+curl -XPATCH localhost:8080/machines/1/status -d '{"status":"in_use"}'
+curl 'localhost:8080/laundromats/1/machines?status=in_use'
+```
+3. Open http://localhost:8080/docs and try the endpoints from Swagger UI.
+4. Error cases: bad status → 422, unknown id → 404, duplicate machine name → 409.
+5. `make down` (or `make reset` to wipe data).
+
+## Open assumptions (change if wrong)
+- No auth in v1; the single status field is the whole "status" concept (no history).
+- Delete of laundromats and machines, and update of laundromats, are out of scope for v1. Machines can be edited (name/type/capacity) via `PUT /machines/{id}`.

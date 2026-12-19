@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "washer (docker)",
+      "Group": "Servers",
+      "Host": "db",
+      "Port": 5432,
+      "MaintenanceDB": "washer",
+      "Username": "washer",
+      "SSLMode": "prefer"
+    }
+  }
+}

@@ -1,0 +1,45 @@
+# Washer: PRD (product requirements)
+
+## Context
+Laundromat (laverie) owners need a small backend to register their laundromats, register the washers/dryers in each laundromat, and see each machine's status. The repo is split into `api/` (Go backend) and `ui/` (React frontend). Everything runs in Docker. This document is the PRD (what); see `EDD.md` for the engineering design (how).
+
+---
+
+## Problem
+Operators have no single place to see which machines in which laundromat are free, running, or broken.
+
+## Goals
+- Add a laundromat.
+- Add a machine to a laundromat.
+- Read a machine's status, and update it.
+- List laundromats and a laundromat's machines (with status).
+
+## Non-goals (v1)
+Auth/users, payments, reservations, real IoT/hardware integration, multi-tenant, pagination, status history.
+
+## Users
+Single trusted client (admin app or script). No auth in v1.
+
+## Functional requirements
+| ID | Requirement |
+|----|-------------|
+| F1 | Create a laundromat (name, address, city) |
+| F2 | List laundromats / get one laundromat |
+| F3 | Create a machine in a laundromat (name, type `washer`/`dryer`, optional capacity_kg) |
+| F4 | List machines of a laundromat, optional `?status=` filter |
+| F5 | Get one machine incl. current status |
+| F6 | Update machine status: `available`, `in_use`, `out_of_service` |
+| F7 | `GET /healthz` checks the API and DB |
+| F8 | Edit a machine (name, type, capacity_kg); status stays changeable only via F6 |
+
+## Non-functional
+- Go stdlib `net/http` only for routing (no gorilla/mux/chi).
+- PostgreSQL storage.
+- JSON in/out, consistent error shape `{"error":"..."}`.
+- Input validation, proper status codes (201, 400, 404, 409, 422).
+- p95 < 100 ms at small scale; graceful shutdown.
+
+## Success criteria
+All endpoints work end-to-end against a real Postgres. `docker compose up` gives a running API.
+
+> **TODO:** automated tests are deferred; implement them later (see `EDD.md` > Testing).

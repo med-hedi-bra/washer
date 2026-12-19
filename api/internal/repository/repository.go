@@ -1,0 +1,158 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"washer-api/internal/model"
+)
+
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrDuplicate = errors.New("duplicate")
+)
+
+const queryTimeout = 5 * time.Second
+
+type DB struct{ db *gorm.DB }
+
+// Open connects to Postgres and auto-migrates the schema from the model structs.
+func Open(dsn string) (*DB, error) {
+	g, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		TranslateError: true,                                  // map driver errors to gorm.ErrDuplicatedKey etc.
+		Logger:         logger.Default.LogMode(logger.Silent), // errors are mapped and logged by handlers,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}); err != nil {
+		return nil, err
+	}
+	return &DB{db: g}, nil
+}
+
+func (d *DB) Close() error {
+	sqlDB, err := d.db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
+}
+
+func (d *DB) ctx(ctx context.Context) (*gorm.DB, context.CancelFunc) {
+	c, cancel := context.WithTimeout(ctx, queryTimeout)
+	return d.db.WithContext(c), cancel
+}
+
+func (d *DB) Ping(ctx context.Context) error {
+	sqlDB, err := d.db.DB()
+	if err != nil {
+		return err
+	}
+	c, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	return sqlDB.PingContext(c)
+}
+
+func mapErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, gorm.ErrForeignKeyViolated):
+		return ErrNotFound
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		return ErrDuplicate
+	}
+	return err
+}
+
+func (d *DB) CreateLaundromat(ctx context.Context, n model.NewLaundromat) (model.Laundromat, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	s := model.Laundromat{Name: n.Name, Address: n.Address, City: n.City}
+	err := tx.Create(&s).Error
+	return s, mapErr(err)
+}
+
+func (d *DB) ListLaundromats(ctx context.Context) ([]model.Laundromat, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	out := []model.Laundromat{}
+	err := tx.Order("id").Find(&out).Error
+	return out, mapErr(err)
+}
+
+func (d *DB) GetLaundromat(ctx context.Context, id int64) (model.Laundromat, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	var s model.Laundromat
+	err := tx.First(&s, id).Error
+	return s, mapErr(err)
+}
+
+func (d *DB) CreateMachine(ctx context.Context, laundromatID int64, n model.NewMachine) (model.Machine, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	m := model.Machine{
+		LaundromatID: laundromatID, Name: n.Name, Type: n.Type, CapacityKg: n.CapacityKg,
+		Status: model.StatusAvailable, StatusUpdatedAt: time.Now(),
+	}
+	err := tx.Create(&m).Error
+	return m, mapErr(err)
+}
+
+// ListMachines returns a laundromat's machines; status may be empty (no filter).
+func (d *DB) ListMachines(ctx context.Context, laundromatID int64, status model.Status) ([]model.Machine, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	q := tx.Where("laundromat_id = ?", laundromatID)
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	out := []model.Machine{}
+	err := q.Order("id").Find(&out).Error
+	return out, mapErr(err)
+}
+
+func (d *DB) GetMachine(ctx context.Context, id int64) (model.Machine, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	var m model.Machine
+	err := tx.First(&m, id).Error
+	return m, mapErr(err)
+}
+
+// UpdateMachine edits name, type and capacity. Status is not touched (see UpdateMachineStatus).
+func (d *DB) UpdateMachine(ctx context.Context, id int64, n model.NewMachine) (model.Machine, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	// map so that a nil capacity_kg is written as NULL (a struct would skip it)
+	res := tx.Model(&model.Machine{}).Where("id = ?", id).
+		Updates(map[string]any{"name": n.Name, "type": n.Type, "capacity_kg": n.CapacityKg})
+	if res.Error != nil {
+		return model.Machine{}, mapErr(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return model.Machine{}, ErrNotFound
+	}
+	return d.GetMachine(ctx, id)
+}
+
+func (d *DB) UpdateMachineStatus(ctx context.Context, id int64, s model.Status) (model.Machine, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	res := tx.Model(&model.Machine{}).Where("id = ?", id).
+		Updates(map[string]any{"status": s, "status_updated_at": time.Now()})
+	if res.Error != nil {
+		return model.Machine{}, mapErr(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return model.Machine{}, ErrNotFound
+	}
+	return d.GetMachine(ctx, id)
+}
