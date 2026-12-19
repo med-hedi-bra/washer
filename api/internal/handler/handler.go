@@ -1,0 +1,257 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"washer-api/internal/docs"
+	"washer-api/internal/model"
+	"washer-api/internal/repository"
+)
+
+type Handler struct{ s *repository.DB }
+
+// New returns the fully wired http.Handler (routes + middleware).
+func New(s *repository.DB) http.Handler {
+	h := &Handler{s: s}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", h.health)
+	mux.HandleFunc("GET /openapi.yaml", docs.Spec)
+	mux.HandleFunc("GET /docs", docs.UI)
+	mux.HandleFunc("POST /laundromats", h.createLaundromat)
+	mux.HandleFunc("GET /laundromats", h.listLaundromats)
+	mux.HandleFunc("GET /laundromats/{id}", h.getLaundromat)
+	mux.HandleFunc("POST /laundromats/{id}/machines", h.createMachine)
+	mux.HandleFunc("GET /laundromats/{id}/machines", h.listMachines)
+	mux.HandleFunc("GET /machines/{id}", h.getMachine)
+	mux.HandleFunc("PUT /machines/{id}", h.updateMachine)
+	mux.HandleFunc("PATCH /machines/{id}/status", h.updateStatus)
+	return recoverer(logger(mux))
+}
+
+// ---- handlers ----
+
+func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
+	if err := h.s.Ping(r.Context()); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) createLaundromat(w http.ResponseWriter, r *http.Request) {
+	var in model.NewLaundromat
+	if !decode(w, r, &in) {
+		return
+	}
+	if msg := in.Validate(); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	s, err := h.s.CreateLaundromat(r.Context(), in)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, s)
+}
+
+func (h *Handler) listLaundromats(w http.ResponseWriter, r *http.Request) {
+	list, err := h.s.ListLaundromats(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (h *Handler) getLaundromat(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	s, err := h.s.GetLaundromat(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func (h *Handler) createMachine(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in model.NewMachine
+	if !decode(w, r, &in) {
+		return
+	}
+	if msg := in.Validate(); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	m, err := h.s.CreateMachine(r.Context(), id, in)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (h *Handler) listMachines(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	status := model.Status(r.URL.Query().Get("status"))
+	if status != "" && !status.Valid() {
+		writeError(w, http.StatusUnprocessableEntity, "invalid status filter")
+		return
+	}
+	if _, err := h.s.GetLaundromat(r.Context(), id); err != nil { // 404 for unknown laundromat
+		fail(w, err)
+		return
+	}
+	list, err := h.s.ListMachines(r.Context(), id, status)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (h *Handler) getMachine(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	m, err := h.s.GetMachine(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (h *Handler) updateMachine(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in model.NewMachine
+	if !decode(w, r, &in) {
+		return
+	}
+	if msg := in.Validate(); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	m, err := h.s.UpdateMachine(r.Context(), id, in)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Status model.Status `json:"status"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !in.Status.Valid() {
+		writeError(w, http.StatusUnprocessableEntity, "status must be one of: available, in_use, out_of_service")
+		return
+	}
+	m, err := h.s.UpdateMachineStatus(r.Context(), id, in.Status)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// ---- helpers ----
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return 0, false
+	}
+	return id, true
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, repository.ErrDuplicate):
+		writeError(w, http.StatusConflict, "already exists")
+	default:
+		slog.Error("internal error", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// ---- middleware ----
+
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusWriter) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHeader(c) }
+
+func logger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		slog.Info("request", "method", r.Method, "path", r.URL.Path, "status", sw.code, "dur", time.Since(start))
+	})
+}
+
+func recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.Error("panic", "value", rec)
+				writeError(w, http.StatusInternalServerError, "internal error")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
