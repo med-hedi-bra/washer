@@ -2,6 +2,10 @@
 
 Washer: laundromat management API (laundromats, machines, machine status). Learning project: prefer simple, readable code over abstraction.
 
+## Simplicity and readability
+- Always choose the simplest solution that works. Add no abstraction, helper, or option until it is needed.
+- Readability comes first: clear names, short functions, straightforward control flow, comments only for the "why".
+
 ## Layout
 - `api/`: Go backend (module `washer-api`). `ui/`: React + Vite frontend (plain JS, no router/state library): `src/api.js` (fetch wrapper), `src/App.jsx` (all components), `src/styles.css`.
 - `docs/PRD.md` (what), `docs/EDD.md` (how). Keep them in sync when behavior changes.
@@ -20,7 +24,7 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 
 ## Running (everything in Docker, nothing runs locally)
 - `make up` / `make down` / `make reset` (wipes DB) / `make logs` / `make vet` (needs `make`; otherwise use the `docker compose` commands in the Makefile).
-- UI at http://localhost:5173 (Vite dev server in Docker, live reload). It calls `/api/...`, which Vite proxies to `api:8080` with the `/api` prefix stripped (`ui/vite.config.js`), so the Go API needs no CORS.
+- UI at http://localhost:5173 (Vite dev server in Docker, live reload). The browser calls the API directly at `http://<page host>:8080` (`ui/src/api.js`, override with `VITE_API_URL`); no Vite proxy, so the API has a CORS middleware (`handler.go`).
 - pgAdmin at http://localhost:5050 to inspect the DB (no login in dev; the `washer (docker)` server is preconfigured from `pgadmin/servers.json`, password `washer`).
 - API at http://localhost:8080, Swagger UI at http://localhost:8080/docs.
 - If an endpoint or JSON field changes, update `ui/src/api.js` / `App.jsx` too.

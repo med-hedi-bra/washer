@@ -39,7 +39,7 @@ func New(s *repository.DB, publicURL string, cycle time.Duration) http.Handler {
 	mux.HandleFunc("PATCH /machines/{id}/status", h.updateStatus)
 	mux.HandleFunc("POST /machines/{id}/start", h.startMachine)
 	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR)
-	return recoverer(logger(mux))
+	return cors(recoverer(logger(mux)))
 }
 
 // ---- handlers ----
@@ -280,6 +280,22 @@ type statusWriter struct {
 }
 
 func (s *statusWriter) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHeader(c) }
+
+// cors lets the UI (another origin, e.g. :5173) call this API from the browser.
+// Browsers send an OPTIONS "preflight" before PUT/PATCH/JSON POST; we answer it here.
+// "*" is fine in dev: there are no cookies or auth. Restrict it before going public.
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

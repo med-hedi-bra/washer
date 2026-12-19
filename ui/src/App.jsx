@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from './api.js'
+import { api, API_URL } from './api.js'
 
 const STATUSES = ['available', 'in_use', 'out_of_service']
 
@@ -189,7 +189,7 @@ function Machines({ laundromat, run }) {
                 <td>{new Date(m.status_updated_at).toLocaleString()}</td>
                 <td>
                   <button onClick={() => setEditingId(m.id)}>Edit</button>{' '}
-                  <a href={`/api/machines/${m.id}/qr.png`} target="_blank" rel="noreferrer">QR</a>
+                  <a href={`${API_URL}/machines/${m.id}/qr.png`} target="_blank" rel="noreferrer">QR</a>
                 </td>
               </tr>
             )
