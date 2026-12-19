@@ -6,18 +6,25 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/skip2/go-qrcode"
 
 	"washer-api/internal/docs"
 	"washer-api/internal/model"
 	"washer-api/internal/repository"
 )
 
-type Handler struct{ s *repository.DB }
+type Handler struct {
+	s         *repository.DB
+	publicURL string        // base URL put in QR codes
+	cycle     time.Duration // how long a scan keeps a machine in_use
+}
 
 // New returns the fully wired http.Handler (routes + middleware).
-func New(s *repository.DB) http.Handler {
-	h := &Handler{s: s}
+func New(s *repository.DB, publicURL string, cycle time.Duration) http.Handler {
+	h := &Handler{s: s, publicURL: strings.TrimRight(publicURL, "/"), cycle: cycle}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /openapi.yaml", docs.Spec)
@@ -30,6 +37,8 @@ func New(s *repository.DB) http.Handler {
 	mux.HandleFunc("GET /machines/{id}", h.getMachine)
 	mux.HandleFunc("PUT /machines/{id}", h.updateMachine)
 	mux.HandleFunc("PATCH /machines/{id}/status", h.updateStatus)
+	mux.HandleFunc("POST /machines/{id}/start", h.startMachine)
+	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR)
 	return recoverer(logger(mux))
 }
 
@@ -180,6 +189,43 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+// startMachine is what a QR scan triggers: available -> in_use, auto-released after h.cycle.
+func (h *Handler) startMachine(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	m, err := h.s.StartMachine(r.Context(), id, h.cycle)
+	if errors.Is(err, repository.ErrNotAvailable) {
+		writeError(w, http.StatusConflict, "machine is not available (status: "+string(m.Status)+")")
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// machineQR returns a PNG QR code of the scan page URL for this machine.
+func (h *Handler) machineQR(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := h.s.GetMachine(r.Context(), id); err != nil { // 404 for unknown machine
+		fail(w, err)
+		return
+	}
+	png, err := qrcode.Encode(h.publicURL+"/?scan="+strconv.FormatInt(id, 10), qrcode.Medium, 256)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(png)
 }
 
 // ---- helpers ----

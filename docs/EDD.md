@@ -55,6 +55,7 @@ CREATE TABLE machines (
   status      TEXT NOT NULL DEFAULT 'available'
               CHECK (status IN ('available','in_use','out_of_service')),
   status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  in_use_until TIMESTAMPTZ,            -- set by /start, cleared on release or manual status change
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (laundromat_id, name)
 );
@@ -73,11 +74,22 @@ AutoMigrate only adds tables/columns/indexes; it never drops or alters existing 
 | `GET /machines/{id}` | | 200 machine | 404 |
 | `PUT /machines/{id}` | `{name,type,capacity_kg?}` (full replace; status untouched) | 200 machine | 404, 409 duplicate name, 422 |
 | `PATCH /machines/{id}/status` | `{status}` | 200 machine | 404, 422 |
+| `POST /machines/{id}/start` | | 200 machine (`in_use`, `in_use_until` set) | 404, 409 not `available` |
+| `GET /machines/{id}/qr.png` | | 200 PNG | 404 |
 | `GET /healthz` | | 200 `{"status":"ok"}` | 503 |
 | `GET /docs` | | Swagger UI | |
 | `GET /openapi.yaml` | | OpenAPI spec | |
 
-Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updated_at, created_at}`.
+Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updated_at, in_use_until, created_at}`.
+
+### QR scan flow
+1. `GET /machines/{id}/qr.png` encodes `PUBLIC_URL/?scan={id}` (the UI, not the API: a scan is a browser GET, and a GET must not change state).
+2. The UI sees `?scan=` and shows a customer page that calls `POST /machines/{id}/start`.
+3. `start` is one atomic `UPDATE ... WHERE status='available'`: `available` -> `in_use`, `in_use_until = now + CYCLE_SECONDS`. Busy or `out_of_service` machines give 409.
+4. `releaseLoop` (goroutine in `main.go`, every 1 s) sets `in_use` machines with `in_use_until <= now` back to `available`. State is in the DB, so restarts just catch up. A manual `PATCH /status` clears `in_use_until`, so a machine an operator sets to `in_use` is never auto-released.
+5. The admin table polls every 2 s to show scans and releases.
+- No auth in v1: anyone who knows a machine id can start it. A per-machine token in the QR URL is the fix if needed.
+- Phones cannot reach `localhost`: set `PUBLIC_URL` to the PC's LAN address (`PUBLIC_URL=http://192.168.x.x:5173 docker compose up -d api`) and use the same Wi-Fi.
 
 ## Key implementation notes
 - `routes.go` builds one `*http.ServeMux`, wrapped by middleware: request logging, panic recovery, `http.MaxBytesReader` (1 MB), and `Content-Type: application/json`.
@@ -85,7 +97,7 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 - Every DB call uses `r.Context()` and a query timeout. Queries are parameterized.
 - GORM is opened with `TranslateError: true`: `gorm.ErrDuplicatedKey` → 409, `gorm.ErrForeignKeyViolated` / `gorm.ErrRecordNotFound` → 404.
 - `http.Server` has Read/Write/Idle timeouts. `main` handles SIGINT/SIGTERM with `server.Shutdown`.
-- Config from env: `PORT` (default 8080), `DATABASE_URL`.
+- Config from env: `PORT` (default 8080), `DATABASE_URL`, `PUBLIC_URL` (default `http://localhost:5173`), `CYCLE_SECONDS` (default 10).
 
 ## Testing
 **TODO: tests are intentionally omitted for now (learning phase) and must be implemented later.** Planned:
@@ -95,7 +107,7 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 
 ## Status
 - Done: api (all v1 endpoints), GORM, OpenAPI + Swagger UI, Docker setup, `api/` + `ui/` split.
-- UI v1 done: list/create laundromats, list/create machines, filter by status, change status from a dropdown.
+- UI v1 done: list/create laundromats, list/create machines, filter by status, change status from a dropdown, edit machines, QR link per machine, scan page (`/?scan=ID`).
 - Not started: all automated tests (see Testing), UI production build.
 
 ## Verification

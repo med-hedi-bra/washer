@@ -19,6 +19,8 @@ services:
     environment:
       DATABASE_URL: postgres://washer:washer@db:5432/washer?sslmode=disable
       PORT: "8080"
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5173}   # put your LAN IP here so phones can scan: http://192.168.x.x:5173
+      CYCLE_SECONDS: "10"                                # how long a scan keeps a machine in_use
     ports:
       - "8080:8080"
     depends_on:

@@ -15,7 +15,7 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 - Routing is stdlib `net/http` only (Go 1.22+ `"GET /laundromats/{id}"` patterns). No gorilla/mux/chi/gin.
 - DB access goes through GORM in `repository`. Schema comes from model structs via `AutoMigrate` (no SQL migration files).
 - Errors: JSON `{"error":"..."}`; 400 bad id/JSON, 404 not found, 409 duplicate, 422 validation.
-- Machine statuses: `available`, `in_use`, `out_of_service` (only changed via `PATCH /machines/{id}/status`).
+- Machine statuses: `available`, `in_use`, `out_of_service` (changed via `PATCH /machines/{id}/status`, `POST /machines/{id}/start` (QR scan: `available` -> `in_use`), and the auto-release job in `main.go` (`in_use` -> `available` after `CYCLE_SECONDS`)).
 - When adding or changing an endpoint, update `api/internal/docs/openapi.yaml` by hand and `docs/EDD.md`.
 
 ## Running (everything in Docker, nothing runs locally)

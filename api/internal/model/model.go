@@ -63,6 +63,7 @@ type Machine struct {
 	CapacityKg      *int        `json:"capacity_kg" gorm:"check:capacity_kg > 0"`
 	Status          Status      `json:"status" gorm:"not null;index:idx_laundromat_status;check:status IN ('available','in_use','out_of_service')"`
 	StatusUpdatedAt time.Time   `json:"status_updated_at"`
+	InUseUntil      *time.Time  `json:"in_use_until"` // set by /start; the auto-release job frees the machine after it
 	CreatedAt       time.Time   `json:"created_at"`
 }
 
