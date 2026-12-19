@@ -19,6 +19,7 @@ export const api = {
     request(`/laundromats/${id}/machines`, { method: 'POST', body: JSON.stringify(body) }),
   updateMachine: (machineId, body) =>
     request(`/machines/${machineId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  startMachine: (machineId) => request(`/machines/${machineId}/start`, { method: 'POST' }),
   setStatus: (machineId, status) =>
     request(`/machines/${machineId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 }

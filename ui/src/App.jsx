@@ -1,9 +1,42 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 
 const STATUSES = ['available', 'in_use', 'out_of_service']
 
 export default function App() {
+  // A scanned QR code opens /?scan=<machine id>: show the customer page instead of the admin UI.
+  const scanId = new URLSearchParams(window.location.search).get('scan')
+  if (scanId) return <ScanPage machineId={scanId} />
+  return <Admin />
+}
+
+// Customer page: starts the machine once, then shows the result.
+function ScanPage({ machineId }) {
+  const [result, setResult] = useState(null) // { machine } or { error }
+  const started = useRef(false) // avoid starting twice if the effect runs twice
+
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    api.startMachine(machineId).then(
+      (machine) => setResult({ machine }),
+      (e) => setResult({ error: e.message }),
+    )
+  }, [])
+
+  return (
+    <div className="app scan">
+      <h1>Washer</h1>
+      {!result && <p>Starting machine...</p>}
+      {result?.machine && (
+        <p className="ok">Machine <strong>{result.machine.name}</strong> started. It frees itself in a few seconds.</p>
+      )}
+      {result?.error && <p className="error">{result.error}</p>}
+    </div>
+  )
+}
+
+function Admin() {
   const [laundromats, setLaundromats] = useState([])
   const [selected, setSelected] = useState(null) // selected laundromat id
   const [error, setError] = useState('')
@@ -103,6 +136,8 @@ function Machines({ laundromat, run }) {
 
   useEffect(() => {
     run(load)
+    const timer = setInterval(() => load().catch(() => {}), 2000) // pick up scans and auto-releases (quiet: keeps any error banner)
+    return () => clearInterval(timer)
   }, [filter])
 
   return (
@@ -152,7 +187,10 @@ function Machines({ laundromat, run }) {
                   </select>
                 </td>
                 <td>{new Date(m.status_updated_at).toLocaleString()}</td>
-                <td><button onClick={() => setEditingId(m.id)}>Edit</button></td>
+                <td>
+                  <button onClick={() => setEditingId(m.id)}>Edit</button>{' '}
+                  <a href={`/api/machines/${m.id}/qr.png`} target="_blank" rel="noreferrer">QR</a>
+                </td>
               </tr>
             )
           )}

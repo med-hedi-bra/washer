@@ -31,6 +31,8 @@ Single trusted client (admin app or script). No auth in v1.
 | F6 | Update machine status: `available`, `in_use`, `out_of_service` |
 | F7 | `GET /healthz` checks the API and DB |
 | F8 | Edit a machine (name, type, capacity_kg); status stays changeable only via F6 |
+| F9 | QR code per machine; scanning it starts the machine (`available` -> `in_use`) |
+| F10 | A started machine returns to `available` automatically after 10 s (configurable) |
 
 ## Non-functional
 - Go stdlib `net/http` only for routing (no gorilla/mux/chi).

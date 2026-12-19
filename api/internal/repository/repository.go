@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	ErrNotFound  = errors.New("not found")
-	ErrDuplicate = errors.New("duplicate")
+	ErrNotFound     = errors.New("not found")
+	ErrDuplicate    = errors.New("duplicate")
+	ErrNotAvailable = errors.New("machine not available") // start requested but status is not `available`
 )
 
 const queryTimeout = 5 * time.Second
@@ -147,7 +148,7 @@ func (d *DB) UpdateMachineStatus(ctx context.Context, id int64, s model.Status) 
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
 	res := tx.Model(&model.Machine{}).Where("id = ?", id).
-		Updates(map[string]any{"status": s, "status_updated_at": time.Now()})
+		Updates(map[string]any{"status": s, "status_updated_at": time.Now(), "in_use_until": nil})
 	if res.Error != nil {
 		return model.Machine{}, mapErr(res.Error)
 	}
@@ -155,4 +156,32 @@ func (d *DB) UpdateMachineStatus(ctx context.Context, id int64, s model.Status) 
 		return model.Machine{}, ErrNotFound
 	}
 	return d.GetMachine(ctx, id)
+}
+
+// StartMachine moves an `available` machine to `in_use` for `cycle`. The WHERE makes it atomic:
+// two simultaneous scans cannot both win. Returns ErrNotAvailable (with the machine) if it was busy.
+func (d *DB) StartMachine(ctx context.Context, id int64, cycle time.Duration) (model.Machine, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	now := time.Now()
+	res := tx.Model(&model.Machine{}).Where("id = ? AND status = ?", id, model.StatusAvailable).
+		Updates(map[string]any{"status": model.StatusInUse, "status_updated_at": now, "in_use_until": now.Add(cycle)})
+	if res.Error != nil {
+		return model.Machine{}, mapErr(res.Error)
+	}
+	m, err := d.GetMachine(ctx, id) // also gives 404 for an unknown id
+	if err == nil && res.RowsAffected == 0 {
+		err = ErrNotAvailable
+	}
+	return m, err
+}
+
+// ReleaseExpired sets machines whose cycle is over back to `available`. Returns how many.
+func (d *DB) ReleaseExpired(ctx context.Context) (int64, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	now := time.Now()
+	res := tx.Model(&model.Machine{}).Where("status = ? AND in_use_until <= ?", model.StatusInUse, now).
+		Updates(map[string]any{"status": model.StatusAvailable, "status_updated_at": now, "in_use_until": nil})
+	return res.RowsAffected, mapErr(res.Error)
 }

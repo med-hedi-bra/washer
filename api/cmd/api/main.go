@@ -27,7 +27,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           handler.New(db),
+		Handler:           handler.New(db, cfg.PublicURL, cfg.Cycle),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -36,6 +36,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	go releaseLoop(ctx, db)
 
 	go func() {
 		slog.Info("listening", "addr", srv.Addr)
@@ -64,4 +66,23 @@ func openWithRetry(dsn string, attempts int, wait time.Duration) (*repository.DB
 		time.Sleep(wait)
 	}
 	return nil, err
+}
+
+// releaseLoop frees machines whose cycle is over, once per second until ctx is cancelled.
+// The state lives in the DB (in_use_until), so a restart just catches up on the next tick.
+func releaseLoop(ctx context.Context, db *repository.DB) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := db.ReleaseExpired(ctx); err != nil {
+				slog.Error("release expired", "err", err)
+			} else if n > 0 {
+				slog.Info("machines released", "count", n)
+			}
+		}
+	}
 }

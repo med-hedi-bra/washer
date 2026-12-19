@@ -138,6 +138,36 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /machines/{id}/start:
+    parameters:
+      - $ref: "#/components/parameters/id"
+    post:
+      tags: [machines]
+      summary: Start a machine (what a QR scan does)
+      description: Moves an `available` machine to `in_use`. It returns to `available` by itself after CYCLE_SECONDS (default 10).
+      responses:
+        "200":
+          description: Started machine (`in_use_until` is set)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Machine" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /machines/{id}/qr.png:
+    parameters:
+      - $ref: "#/components/parameters/id"
+    get:
+      tags: [machines]
+      summary: QR code (PNG) that opens the scan page for this machine
+      responses:
+        "200":
+          description: PNG image
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /machines/{id}/status:
     parameters:
       - $ref: "#/components/parameters/id"
@@ -217,4 +247,5 @@ components:
         capacity_kg: { type: integer, nullable: true, example: 8 }
         status: { $ref: "#/components/schemas/Status" }
         status_updated_at: { type: string, format: date-time }
+        in_use_until: { type: string, format: date-time, nullable: true, description: "Set while a scan-started cycle runs" }
         created_at: { type: string, format: date-time }
