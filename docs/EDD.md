@@ -44,6 +44,8 @@ CREATE TABLE laundromats (
   name       TEXT NOT NULL,
   address    TEXT NOT NULL,
   city       TEXT NOT NULL,
+  cycle_seconds INT NOT NULL DEFAULT 10 CHECK (cycle_seconds > 0),  -- how long a scan keeps a machine in_use
+  price_cents   INT NOT NULL DEFAULT 0 CHECK (price_cents >= 0),    -- price of one cycle, EUR cents (informational)
   user_id    BIGINT,                   -- owner (creator). NULL = created before logins existed: nobody sees it
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -61,6 +63,15 @@ CREATE TABLE machines (
   UNIQUE (laundromat_id, name)
 );
 CREATE INDEX machines_laundromat_status_idx ON machines(laundromat_id, status);
+CREATE TABLE usages (                 -- one row per cycle started by a scan
+  id BIGSERIAL PRIMARY KEY,
+  machine_id BIGINT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+  laundromat_id BIGINT NOT NULL,
+  started_at TIMESTAMPTZ NOT NULL,
+  duration_seconds INT NOT NULL,      -- copied from the laundromat at that moment,
+  price_cents INT NOT NULL            -- so editing the settings never rewrites history
+);
+CREATE INDEX idx_usage_laundromat_started ON usages(laundromat_id, started_at);
 CREATE TABLE users (
   id BIGSERIAL PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
@@ -82,9 +93,12 @@ AutoMigrate only adds tables/columns/indexes; it never drops or alters existing 
 |---|---|---|---|
 | `POST /auth/google` | `{credential}` (Google ID token) | 200 `{token, user}` | 400, 401 bad token, 503 `GOOGLE_CLIENT_ID` unset |
 | `POST /auth/logout` (login) | | 204 | 401 |
-| `POST /laundromats` (login) | `{name,address,city}` | 201 laundromat | 400, 422 |
+| `POST /laundromats` (login) | `{name,address,city,cycle_seconds?,price_cents?}` (`cycle_seconds` defaults to `CYCLE_SECONDS`) | 201 laundromat | 400, 422 |
 | `GET /laundromats` (login) | | 200 `[laundromat]` | |
 | `GET /laundromats/{id}` (login) | | 200 laundromat | 404 |
+| `PUT /laundromats/{id}` (login) | `{name,address,city,cycle_seconds,price_cents}` (full replace) | 200 laundromat | 404, 422 |
+| `DELETE /laundromats/{id}` (login) | | 204 (machines and usages go with it) | 404 |
+| `GET /laundromats/{id}/usages` (login) | | 200 `{cycles_24h, revenue_24h_cents, usages:[usage]}` (100 latest) | 404 |
 | `POST /laundromats/{id}/machines` (login) | `{name,type,capacity_kg?}` | 201 machine | 404 laundromat, 409 duplicate name, 422 |
 | `GET /laundromats/{id}/machines?status=` (login) | | 200 `[machine]` | 404, 422 bad status |
 | `GET /machines/{id}` (login) | | 200 machine | 404 |
@@ -96,12 +110,14 @@ AutoMigrate only adds tables/columns/indexes; it never drops or alters existing 
 | `GET /docs` | | Swagger UI | |
 | `GET /openapi.yaml` | | OpenAPI spec | |
 
+Laundromat JSON: `{id, name, address, city, cycle_seconds, price_cents, created_at}`. Usage JSON: `{id, machine_id, machine_name, laundromat_id, started_at, duration_seconds, price_cents}`. "Revenue" is only price x cycles: there are no payments yet.
+
 Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updated_at, in_use_until, created_at}`.
 
 ### QR scan flow
 1. `GET /machines/{id}/qr.png` encodes `PUBLIC_URL/?scan={id}` (the UI, not the API: a scan is a browser GET, and a GET must not change state).
 2. The UI sees `?scan=` and shows a customer page with a "Start machine" button; clicking it calls `POST /machines/{id}/start` (nothing is sent just by opening the page).
-3. `start` is one atomic `UPDATE ... WHERE status='available'`: `available` -> `in_use`, `in_use_until = now + CYCLE_SECONDS`. Busy or `out_of_service` machines give 409.
+3. `start` is one atomic `UPDATE ... WHERE status='available'`: `available` -> `in_use`, `in_use_until = now + the laundromat's cycle_seconds`, and a `usages` row is inserted in the same transaction. Busy or `out_of_service` machines give 409.
 4. `releaseLoop` (goroutine in `main.go`, every 1 s) sets `in_use` machines with `in_use_until <= now` back to `available`. State is in the DB, so restarts just catch up. A manual `PATCH /status` clears `in_use_until`, so a machine an operator sets to `in_use` is never auto-released.
 5. The admin table polls every 2 s to show scans and releases.
 - Starting a machine is public (customers have no account): anyone who knows a machine id can start it. A per-machine token in the QR URL is the fix if needed.
@@ -127,7 +143,7 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 - Every DB call uses `r.Context()` and a query timeout. Queries are parameterized.
 - GORM is opened with `TranslateError: true`: `gorm.ErrDuplicatedKey` → 409, `gorm.ErrForeignKeyViolated` / `gorm.ErrRecordNotFound` → 404.
 - `http.Server` has Read/Write/Idle timeouts. `main` handles SIGINT/SIGTERM with `server.Shutdown`.
-- Config from env: `PORT` (default 8080), `DATABASE_URL`, `PUBLIC_URL` (default `http://localhost:5173`), `CYCLE_SECONDS` (default 10).
+- Config from env: `PORT` (default 8080), `DATABASE_URL`, `PUBLIC_URL` (default `http://localhost:5173`), `CYCLE_SECONDS` (default 10): the cycle length given to a new laundromat that does not specify one. The real value lives on each laundromat (`cycle_seconds`).
 
 ## Testing
 **TODO: tests are intentionally omitted for now (learning phase) and must be implemented later.** Planned:
@@ -137,7 +153,7 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 
 ## Status
 - Done: api (all v1 endpoints), GORM, OpenAPI + Swagger UI, Docker setup, `api/` + `ui/` split.
-- UI done: Google login screen; dashboard with a laundromat sidebar, per-laundromat stat cards that double as status filters (All / Available / In use / Out of service, counted in the browser), machines table (status dropdown, inline edit, QR dialog), "New laundromat" and "Add machine" dialogs, empty states, error toast, mobile layout; customer scan page (`/?scan=ID`) with a Start button. Plain CSS (`styles.css`, design tokens in `:root`), no UI libraries. The machines list is fetched whole every 2 s and filtered client-side.
+- UI done: Google login screen; dashboard with a laundromat sidebar, laundromat edit/delete (confirmation dialog) and its cycle/price settings, per-laundromat stat cards that double as status filters (counted in the browser), machines table (status dropdown, inline edit, QR dialog), usage history tab (24 h totals + latest cycles), "New laundromat" and "Add machine" dialogs, empty states, error toast, mobile layout, dark mode (toggle in the top bar and on the login page; saved in `localStorage` as `washer_theme`, defaults to the system setting, applied by an inline script in `index.html` before first paint); customer scan page (`/?scan=ID`) with a Start button. Plain CSS (`styles.css`: light tokens in `:root`, dark overrides in `[data-theme='dark']`), no UI libraries. The machines list is fetched whole every 2 s and filtered client-side; the history refreshes every 5 s.
 - Not started: all automated tests (see Testing), UI production build.
 
 ## Verification

@@ -108,6 +108,58 @@ paths:
               schema: { $ref: "#/components/schemas/Laundromat" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [laundromats]
+      security: [{ bearerAuth: [] }]
+      summary: Edit a laundromat (full replace, settings included)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLaundromat" }
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Laundromat" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [laundromats]
+      security: [{ bearerAuth: [] }]
+      summary: Delete a laundromat with its machines and usage history
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /laundromats/{id}/usages:
+    parameters:
+      - $ref: "#/components/parameters/id"
+    get:
+      tags: [laundromats]
+      security: [{ bearerAuth: [] }]
+      summary: Usage history (cycles started by QR scans)
+      description: Totals of the last 24 hours plus the 100 latest usages, newest first. The price is "estimated" because there are no payments yet.
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "200":
+          description: History
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cycles_24h: { type: integer, example: 5 }
+                  revenue_24h_cents: { type: integer, example: 2250 }
+                  usages:
+                    type: array
+                    items: { $ref: "#/components/schemas/Usage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /laundromats/{id}/machines:
     parameters:
       - $ref: "#/components/parameters/id"
@@ -194,7 +246,7 @@ paths:
     post:
       tags: [machines]
       summary: Start a machine (what a QR scan does)
-      description: Moves an `available` machine to `in_use`. It returns to `available` by itself after CYCLE_SECONDS (default 10).
+      description: Moves an `available` machine to `in_use`. It returns to `available` by itself after the laundromat's `cycle_seconds`, and the cycle is added to its usage history.
       responses:
         "200":
           description: Started machine (`in_use_until` is set)
@@ -287,6 +339,8 @@ components:
         name: { type: string, example: Laverie Centre }
         address: { type: string, example: 1 rue X }
         city: { type: string, example: Lyon }
+        cycle_seconds: { type: integer, minimum: 1, maximum: 86400, example: 2700, description: How long a scan keeps a machine in_use. Omit on create to use the server default (CYCLE_SECONDS). Required on PUT. }
+        price_cents: { type: integer, minimum: 0, example: 450, description: Price of one cycle in euro cents (informational, no payments yet) }
     Laundromat:
       allOf:
         - $ref: "#/components/schemas/NewLaundromat"
@@ -294,6 +348,17 @@ components:
           properties:
             id: { type: integer, format: int64, example: 1 }
             created_at: { type: string, format: date-time }
+    Usage:
+      type: object
+      description: One cycle started by a QR scan. Duration and price are the laundromat settings at that moment.
+      properties:
+        id: { type: integer, format: int64, example: 1 }
+        machine_id: { type: integer, format: int64, example: 3 }
+        machine_name: { type: string, example: Washer 1 }
+        laundromat_id: { type: integer, format: int64, example: 1 }
+        started_at: { type: string, format: date-time }
+        duration_seconds: { type: integer, example: 2700 }
+        price_cents: { type: integer, example: 450 }
     NewMachine:
       type: object
       required: [name, type]

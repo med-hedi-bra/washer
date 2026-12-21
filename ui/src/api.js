@@ -34,6 +34,10 @@ export const api = {
   listLaundromats: () => request('/laundromats'),
   createLaundromat: (body) =>
     request('/laundromats', { method: 'POST', body: JSON.stringify(body) }),
+  updateLaundromat: (id, body) =>
+    request(`/laundromats/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteLaundromat: (id) => request(`/laundromats/${id}`, { method: 'DELETE' }),
+  listUsages: (id) => request(`/laundromats/${id}/usages`),
   listMachines: (id, status) =>
     request(`/laundromats/${id}/machines${status ? `?status=${status}` : ''}`),
   createMachine: (id, body) =>

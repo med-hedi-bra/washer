@@ -38,6 +38,10 @@ type Laundromat struct {
 	City      string    `json:"city" gorm:"not null"`
 	CreatedAt time.Time `json:"created_at"`
 
+	// Settings. The cycle is how long a scan keeps a machine in_use; the price is informational (no payments yet), in cents (EUR).
+	CycleSeconds int `json:"cycle_seconds" gorm:"not null;default:10;check:cycle_seconds > 0"`
+	PriceCents   int `json:"price_cents" gorm:"not null;default:0;check:price_cents >= 0"`
+
 	// Owner (the user who created it). Nullable so laundromats created before logins existed still migrate;
 	// they have no owner and nobody sees them.
 	UserID *int64 `json:"-" gorm:"index"`
@@ -46,15 +50,25 @@ type Laundromat struct {
 }
 
 type NewLaundromat struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	City    string `json:"city"`
+	Name         string `json:"name"`
+	Address      string `json:"address"`
+	City         string `json:"city"`
+	CycleSeconds int    `json:"cycle_seconds"`
+	PriceCents   int    `json:"price_cents"`
 }
+
+const MaxCycleSeconds = 24 * 60 * 60
 
 func (s *NewLaundromat) Validate() string {
 	s.Name, s.Address, s.City = strings.TrimSpace(s.Name), strings.TrimSpace(s.Address), strings.TrimSpace(s.City)
 	if s.Name == "" || s.Address == "" || s.City == "" {
 		return "name, address and city are required"
+	}
+	if s.CycleSeconds < 1 || s.CycleSeconds > MaxCycleSeconds {
+		return "cycle_seconds must be between 1 and 86400"
+	}
+	if s.PriceCents < 0 {
+		return "price_cents must be 0 or more"
 	}
 	return ""
 }
@@ -69,6 +83,8 @@ type Machine struct {
 	StatusUpdatedAt time.Time   `json:"status_updated_at"`
 	InUseUntil      *time.Time  `json:"in_use_until"` // set by /start; the auto-release job frees the machine after it
 	CreatedAt       time.Time   `json:"created_at"`
+
+	Usages []Usage `json:"-" gorm:"constraint:OnDelete:CASCADE"`
 }
 
 type NewMachine struct {
@@ -104,4 +120,17 @@ type Session struct {
 	Token     string    `gorm:"primaryKey"`
 	UserID    int64     `gorm:"not null"`
 	ExpiresAt time.Time `gorm:"not null"`
+}
+
+// Usage is one cycle: a machine started by a QR scan. Duration and price are copied from the
+// laundromat settings at that moment, so changing the settings later does not rewrite history.
+type Usage struct {
+	ID              int64     `json:"id" gorm:"primaryKey"`
+	MachineID       int64     `json:"machine_id" gorm:"not null;index"`
+	LaundromatID    int64     `json:"laundromat_id" gorm:"not null;index:idx_usage_laundromat_started"`
+	StartedAt       time.Time `json:"started_at" gorm:"not null;index:idx_usage_laundromat_started"`
+	DurationSeconds int       `json:"duration_seconds" gorm:"not null"`
+	PriceCents      int       `json:"price_cents" gorm:"not null"`
+
+	MachineName string `json:"machine_name" gorm:"->;-:migration"` // read-only: filled by the history query (join), not a column
 }

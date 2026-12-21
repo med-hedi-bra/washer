@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Washer</title>
+    <script>
+      // Set the theme before the first paint (no light flash in dark mode): saved choice, else the system's.
+      document.documentElement.dataset.theme =
+        localStorage.getItem('washer_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    </script>
     <script src="https://accounts.google.com/gsi/client"></script>
   </head>
   <body>

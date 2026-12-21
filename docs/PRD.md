@@ -15,7 +15,7 @@ Operators have no single place to see which machines in which laundromat are fre
 - List laundromats and a laundromat's machines (with status).
 
 ## Non-goals (v1)
-Roles/permissions, payments, reservations, real IoT/hardware integration, multi-tenant, pagination, status history.
+Roles/permissions, payments (the price is informational), reservations, real IoT/hardware integration, multi-tenant, pagination, status history.
 
 ## Users
 Admins sign in with Google (any Google account) to manage laundromats and machines. Customers scan a QR code and start a machine without an account.
@@ -32,9 +32,13 @@ Admins sign in with Google (any Google account) to manage laundromats and machin
 | F7 | `GET /healthz` checks the API and DB |
 | F8 | Edit a machine (name, type, capacity_kg); status stays changeable only via F6 |
 | F9 | QR code per machine; scanning it starts the machine (`available` -> `in_use`) |
-| F12 | A laundromat belongs to the user who created it; each user sees and edits only their own laundromats and machines |
+| F10 | A started machine returns to `available` automatically after its laundromat's cycle length (F14) |
 | F11 | Sign in with Google; all management endpoints require login (QR start, QR image and health stay public) |
-| F10 | A started machine returns to `available` automatically after 10 s (configurable) |
+| F12 | A laundromat belongs to the user who created it; each user sees and edits only their own laundromats and machines |
+| F13 | Edit and delete a laundromat (deleting also removes its machines and usage history) |
+| F14 | Per-laundromat settings: cycle length (seconds) and price per cycle |
+| F15 | Usage history: every cycle started by a QR scan is recorded (machine, time, duration, price); the dashboard shows the last 24 h totals and the latest cycles |
+| F16 | Light and dark theme (follows the system by default, switchable, remembered) |
 
 ## Non-functional
 - Go stdlib `net/http` only for routing (no gorilla/mux/chi).

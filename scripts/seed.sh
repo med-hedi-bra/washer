@@ -4,7 +4,8 @@
 #
 # - Use the email you sign in with: the data is owned by that user, so only they see it.
 # - Safe to run again: a laundromat or machine that already exists (same name) is reused, and the
-#   statuses below are only applied to machines created by this run.
+#   statuses and settings below are only applied to what this run creates. A laundromat that has no
+#   usage history yet gets some (random cycles over the last 7 days), written straight to the DB.
 # - How it logs in: it creates the user if needed and a 10 minute session straight in the DB
 #   (needs the stack up: `make up`), uses that token for the API calls, and deletes it when done.
 set -euo pipefail
@@ -34,12 +35,13 @@ find_id() { grep -o "\"id\":[0-9]*,[^{}]*\"name\":\"$2\"" <<<"$1" | head -1 | se
 # "id" of a freshly created object: {"id":7,...}
 created_id() { sed -E 's/^\{"id":([0-9]+),.*/\1/'; }
 
-# laundromat_id NAME ADDRESS CITY: prints the id, creating the laundromat if it does not exist yet
+# laundromat_id NAME ADDRESS CITY CYCLE_SECONDS PRICE_CENTS: prints the id, creating the laundromat if it does not exist yet
 laundromat_id() {
   local id
   id=$(find_id "$(call "$API/laundromats")" "$1")
   if [[ -z $id ]]; then
-    id=$(call -X POST "$API/laundromats" -d "{\"name\":\"$1\",\"address\":\"$2\",\"city\":\"$3\"}" | created_id)
+    id=$(call -X POST "$API/laundromats" \
+      -d "{\"name\":\"$1\",\"address\":\"$2\",\"city\":\"$3\",\"cycle_seconds\":$4,\"price_cents\":$5}" | created_id)
   fi
   echo "$id"
 }
@@ -58,12 +60,22 @@ add_machine() {
   fi
 }
 
-# seed NAME ADDRESS CITY MACHINE...
+# add_history LAUNDROMAT_ID: 6 random past cycles per machine, unless the laundromat already has history.
+# (Real usages are only created by a QR scan, which is always "now", so the past is written to the DB.)
+add_history() {
+  db_sql "INSERT INTO usages (machine_id, laundromat_id, started_at, duration_seconds, price_cents)
+          SELECT m.id, l.id, now() - random() * interval '7 days', l.cycle_seconds, l.price_cents
+          FROM machines m JOIN laundromats l ON l.id = m.laundromat_id, generate_series(1, 6)
+          WHERE l.id = $1 AND NOT EXISTS (SELECT 1 FROM usages WHERE laundromat_id = l.id)"
+}
+
+# seed NAME ADDRESS CITY CYCLE_SECONDS PRICE_CENTS MACHINE...
 seed() {
   local name=$1 city=$3 laundromat machine
-  laundromat=$(laundromat_id "$1" "$2" "$3")
-  shift 3
+  laundromat=$(laundromat_id "$1" "$2" "$3" "$4" "$5")
+  shift 5
   for machine in "$@"; do add_machine "$laundromat" "$machine"; done
+  add_history "$laundromat"
   echo "  $name ($city): $# machines"
 }
 
@@ -71,21 +83,22 @@ seed() {
 
 echo "Seeding $API for $EMAIL"
 
-seed "Laverie Bastille" "12 Rue de la Roquette" "Paris" \
+seed "Laverie Bastille" "12 Rue de la Roquette" "Paris" 2700 450 \
   "Washer 1:washer:8" "Washer 2:washer:10:in_use" "Washer 3:washer:14" "Washer 4:washer:18" \
   "Dryer 1:dryer:10:out_of_service" "Dryer 2:dryer:14" "Dryer 3:dryer:14:in_use"
 
-seed "Lavomatic Vieux-Port" "5 Quai du Port" "Marseille" \
+seed "Lavomatic Vieux-Port" "5 Quai du Port" "Marseille" 2400 400 \
   "Washer 1:washer:7" "Washer 2:washer:12:in_use" "Washer 3:washer:12" \
   "Dryer 1:dryer:12" "Dryer 2:dryer:16:out_of_service"
 
-seed "Laverie Part-Dieu" "88 Cours Lafayette" "Lyon" \
+seed "Laverie Part-Dieu" "88 Cours Lafayette" "Lyon" 3000 500 \
   "Washer 1:washer:9" "Washer 2:washer:9:in_use" "Washer 3:washer:16" "Dryer 1:dryer:9:in_use" "Dryer 2:dryer:9"
 
-seed "Bulle Express" "3 Place du Capitole" "Toulouse" \
+# short cycle (20 s) so you can scan a QR code and watch the machine free itself
+seed "Bulle Express" "3 Place du Capitole" "Toulouse" 20 350 \
   "Washer 1:washer:8" "Washer 2:washer:8" "Washer 3:washer:11:out_of_service" "Dryer 1:dryer:11" "Dryer 2:dryer:11"
 
-seed "Eco Lavage Chartrons" "41 Cours du Chapeau Rouge" "Bordeaux" \
+seed "Eco Lavage Chartrons" "41 Cours du Chapeau Rouge" "Bordeaux" 3600 600 \
   "Washer 1:washer:7" "Washer 2:washer:10:in_use" "Washer 3:washer:14" "Washer 4:washer:20" "Dryer 1:dryer:12"
 
 echo "Done. Sign in as $EMAIL to see it."

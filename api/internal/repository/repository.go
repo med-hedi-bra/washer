@@ -32,7 +32,7 @@ func Open(dsn string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}, &model.User{}, &model.Session{}); err != nil {
+	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}, &model.User{}, &model.Session{}, &model.Usage{}); err != nil {
 		return nil, err
 	}
 	return &DB{db: g}, nil
@@ -76,7 +76,10 @@ func mapErr(err error) error {
 func (d *DB) CreateLaundromat(ctx context.Context, userID int64, n model.NewLaundromat) (model.Laundromat, error) {
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
-	s := model.Laundromat{Name: n.Name, Address: n.Address, City: n.City, UserID: &userID}
+	s := model.Laundromat{
+		Name: n.Name, Address: n.Address, City: n.City,
+		CycleSeconds: n.CycleSeconds, PriceCents: n.PriceCents, UserID: &userID,
+	}
 	err := tx.Create(&s).Error
 	return s, mapErr(err)
 }
@@ -97,6 +100,38 @@ func (d *DB) GetLaundromat(ctx context.Context, userID, id int64) (model.Laundro
 	var s model.Laundromat
 	err := tx.Where("user_id = ?", userID).First(&s, id).Error
 	return s, mapErr(err)
+}
+
+// UpdateLaundromat replaces name, address, city and settings. ErrNotFound if it is not the user's.
+func (d *DB) UpdateLaundromat(ctx context.Context, userID, id int64, n model.NewLaundromat) (model.Laundromat, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	res := tx.Model(&model.Laundromat{}).Where("id = ? AND user_id = ?", id, userID).
+		Updates(map[string]any{
+			"name": n.Name, "address": n.Address, "city": n.City,
+			"cycle_seconds": n.CycleSeconds, "price_cents": n.PriceCents, // a map, so a price of 0 is written too
+		})
+	if res.Error != nil {
+		return model.Laundromat{}, mapErr(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return model.Laundromat{}, ErrNotFound
+	}
+	return d.GetLaundromat(ctx, userID, id)
+}
+
+// DeleteLaundromat removes it with its machines and usage history (ON DELETE CASCADE).
+func (d *DB) DeleteLaundromat(ctx context.Context, userID, id int64) error {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	res := tx.Where("user_id = ?", userID).Delete(&model.Laundromat{}, id)
+	if res.Error != nil {
+		return mapErr(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (d *DB) CreateMachine(ctx context.Context, laundromatID int64, n model.NewMachine) (model.Machine, error) {
@@ -171,22 +206,68 @@ func (d *DB) UpdateMachineStatus(ctx context.Context, id int64, s model.Status) 
 	return d.GetMachine(ctx, id)
 }
 
-// StartMachine moves an `available` machine to `in_use` for `cycle`. The WHERE makes it atomic:
-// two simultaneous scans cannot both win. Returns ErrNotAvailable (with the machine) if it was busy.
-func (d *DB) StartMachine(ctx context.Context, id int64, cycle time.Duration) (model.Machine, error) {
+// StartMachine moves an `available` machine to `in_use` for its laundromat's cycle and records a usage.
+// The WHERE makes it atomic: two simultaneous scans cannot both win.
+// Returns ErrNotAvailable (with the machine) if it was busy.
+func (d *DB) StartMachine(ctx context.Context, id int64) (model.Machine, error) {
+	m, err := d.GetMachine(ctx, id) // 404 for an unknown id
+	if err != nil {
+		return m, err
+	}
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
-	now := time.Now()
-	res := tx.Model(&model.Machine{}).Where("id = ? AND status = ?", id, model.StatusAvailable).
-		Updates(map[string]any{"status": model.StatusInUse, "status_updated_at": now, "in_use_until": now.Add(cycle)})
-	if res.Error != nil {
-		return model.Machine{}, mapErr(res.Error)
+	var l model.Laundromat
+	if err := tx.First(&l, m.LaundromatID).Error; err != nil {
+		return m, mapErr(err)
 	}
-	m, err := d.GetMachine(ctx, id) // also gives 404 for an unknown id
-	if err == nil && res.RowsAffected == 0 {
+
+	now := time.Now()
+	started := false
+	err = tx.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.Machine{}).Where("id = ? AND status = ?", id, model.StatusAvailable).
+			Updates(map[string]any{
+				"status": model.StatusInUse, "status_updated_at": now,
+				"in_use_until": now.Add(time.Duration(l.CycleSeconds) * time.Second),
+			})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		started = true
+		return tx.Create(&model.Usage{
+			MachineID: id, LaundromatID: l.ID, StartedAt: now,
+			DurationSeconds: l.CycleSeconds, PriceCents: l.PriceCents,
+		}).Error
+	})
+	if err != nil {
+		return model.Machine{}, mapErr(err)
+	}
+	m, err = d.GetMachine(ctx, id)
+	if err == nil && !started {
 		err = ErrNotAvailable
 	}
 	return m, err
+}
+
+// ListUsages returns the latest usages of a laundromat, newest first, with the machine name.
+func (d *DB) ListUsages(ctx context.Context, laundromatID int64, limit int) ([]model.Usage, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	out := []model.Usage{}
+	err := tx.Table("usages").Select("usages.*, machines.name AS machine_name").
+		Joins("JOIN machines ON machines.id = usages.machine_id").
+		Where("usages.laundromat_id = ?", laundromatID).
+		Order("usages.started_at DESC").Limit(limit).Find(&out).Error
+	return out, mapErr(err)
+}
+
+// UsageLast24h counts the cycles started in the last 24 hours and adds up their prices.
+func (d *DB) UsageLast24h(ctx context.Context, laundromatID int64) (cycles, revenueCents int64, err error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	err = tx.Model(&model.Usage{}).Select("COUNT(*), COALESCE(SUM(price_cents), 0)").
+		Where("laundromat_id = ? AND started_at > ?", laundromatID, time.Now().Add(-24*time.Hour)).
+		Row().Scan(&cycles, &revenueCents)
+	return cycles, revenueCents, mapErr(err)
 }
 
 // ReleaseExpired sets machines whose cycle is over back to `available`. Returns how many.

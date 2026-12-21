@@ -29,14 +29,17 @@ All except `/auth/google`, `/machines/{id}/start`, `/machines/{id}/qr.png`, `/he
 
     POST   /auth/google                      {credential}  Google ID token -> {token,user}
     POST   /auth/logout
-    POST   /laundromats                      {name,address,city}
+    POST   /laundromats                      {name,address,city,cycle_seconds?,price_cents?}
     GET    /laundromats | /laundromats/{id}
+    PUT    /laundromats/{id}                 {name,address,city,cycle_seconds,price_cents}
+    DELETE /laundromats/{id}                 also deletes its machines and history
+    GET    /laundromats/{id}/usages          usage history (24 h totals + latest 100 cycles)
     POST   /laundromats/{id}/machines        {name,type: washer|dryer,capacity_kg?}
     GET    /laundromats/{id}/machines?status=available|in_use|out_of_service
     GET    /machines/{id}
     PATCH  /machines/{id}/status        {status}
     PUT    /machines/{id}               {name,type,capacity_kg?}
-    POST   /machines/{id}/start         QR scan: available -> in_use, auto-free after 10 s
+    POST   /machines/{id}/start         QR scan: available -> in_use, auto-free after the laundromat's cycle
     GET    /machines/{id}/qr.png        QR code (phones need PUBLIC_URL=http://<LAN-IP>:5173)
     GET    /healthz
     GET    /docs          Swagger UI (spec at /openapi.yaml)

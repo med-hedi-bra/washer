@@ -21,7 +21,7 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 - Errors: JSON `{"error":"..."}`; 400 bad id/JSON, 401 login required, 404 not found, 409 duplicate, 422 validation.
 - Auth: Google SSO (`handler/auth.go`). `POST /auth/google` swaps a Google ID token for a DB session token; protected routes are wrapped in `requireLogin` in `handler.New`. Start (QR scan), `qr.png`, `/healthz` and docs are public on purpose. New routes: decide public vs `requireLogin`.
 - Ownership: a laundromat belongs to its creator (`laundromats.user_id`). Login routes must scope by `currentUser(r).ID` (repository `...(userID, id)` methods); other users' data is 404, never 403.
-- Machine statuses: `available`, `in_use`, `out_of_service` (changed via `PATCH /machines/{id}/status`, `POST /machines/{id}/start` (QR scan: `available` -> `in_use`), and the auto-release job in `main.go` (`in_use` -> `available` after `CYCLE_SECONDS`)).
+- Machine statuses: `available`, `in_use`, `out_of_service` (changed via `PATCH /machines/{id}/status`, `POST /machines/{id}/start` (QR scan: `available` -> `in_use`), and the auto-release job in `main.go` (`in_use` -> `available` after the laundromat's `cycle_seconds`; `CYCLE_SECONDS` is only the default for new laundromats). Each start also records a `usages` row (history).).
 - When adding or changing an endpoint, update `api/internal/docs/openapi.yaml` by hand and `docs/EDD.md`.
 
 ## Running (everything in Docker, nothing runs locally)

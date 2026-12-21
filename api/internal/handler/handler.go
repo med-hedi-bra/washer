@@ -19,7 +19,7 @@ import (
 type Handler struct {
 	s         *repository.DB
 	publicURL string        // base URL put in QR codes
-	cycle     time.Duration // how long a scan keeps a machine in_use
+	cycle     time.Duration // cycle length given to a new laundromat that does not say (CYCLE_SECONDS)
 
 	googleClientID string // accepted audience of Google ID tokens
 }
@@ -36,6 +36,9 @@ func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID
 	mux.HandleFunc("POST /laundromats", h.requireLogin(h.createLaundromat))
 	mux.HandleFunc("GET /laundromats", h.requireLogin(h.listLaundromats))
 	mux.HandleFunc("GET /laundromats/{id}", h.requireLogin(h.getLaundromat))
+	mux.HandleFunc("PUT /laundromats/{id}", h.requireLogin(h.updateLaundromat))
+	mux.HandleFunc("DELETE /laundromats/{id}", h.requireLogin(h.deleteLaundromat))
+	mux.HandleFunc("GET /laundromats/{id}/usages", h.requireLogin(h.listUsages))
 	mux.HandleFunc("POST /laundromats/{id}/machines", h.requireLogin(h.createMachine))
 	mux.HandleFunc("GET /laundromats/{id}/machines", h.requireLogin(h.listMachines))
 	mux.HandleFunc("GET /machines/{id}", h.requireLogin(h.getMachine))
@@ -61,6 +64,9 @@ func (h *Handler) createLaundromat(w http.ResponseWriter, r *http.Request) {
 	var in model.NewLaundromat
 	if !decode(w, r, &in) {
 		return
+	}
+	if in.CycleSeconds == 0 { // not given: use the server default
+		in.CycleSeconds = int(h.cycle.Seconds())
 	}
 	if msg := in.Validate(); msg != "" {
 		writeError(w, http.StatusUnprocessableEntity, msg)
@@ -94,6 +100,64 @@ func (h *Handler) getLaundromat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s)
+}
+
+func (h *Handler) updateLaundromat(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in model.NewLaundromat
+	if !decode(w, r, &in) {
+		return
+	}
+	if msg := in.Validate(); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	s, err := h.s.UpdateLaundromat(r.Context(), currentUser(r).ID, id, in)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func (h *Handler) deleteLaundromat(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.s.DeleteLaundromat(r.Context(), currentUser(r).ID, id); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+const usageLimit = 100 // how many recent usages the history returns
+
+// listUsages returns the usage history: the last 24 h totals plus the latest usages.
+func (h *Handler) listUsages(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := h.s.GetLaundromat(r.Context(), currentUser(r).ID, id); err != nil { // 404 for unknown or not yours
+		fail(w, err)
+		return
+	}
+	cycles, revenue, err := h.s.UsageLast24h(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	usages, err := h.s.ListUsages(r.Context(), id, usageLimit)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cycles_24h": cycles, "revenue_24h_cents": revenue, "usages": usages})
 }
 
 func (h *Handler) createMachine(w http.ResponseWriter, r *http.Request) {
@@ -208,13 +272,13 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, m)
 }
 
-// startMachine is what a QR scan triggers: available -> in_use, auto-released after h.cycle.
+// startMachine is what a QR scan triggers: available -> in_use, auto-released after the laundromat's cycle.
 func (h *Handler) startMachine(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	m, err := h.s.StartMachine(r.Context(), id, h.cycle)
+	m, err := h.s.StartMachine(r.Context(), id)
 	if errors.Is(err, repository.ErrNotAvailable) {
 		writeError(w, http.StatusConflict, "machine is not available (status: "+string(m.Status)+")")
 		return
@@ -304,7 +368,7 @@ func (s *statusWriter) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHe
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
