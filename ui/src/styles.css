@@ -280,6 +280,9 @@ td.muted { white-space: nowrap; }
 }
 .scan-card .brand { margin-bottom: 12px; }
 .scan-card .btn { margin-top: 12px; }
+.countdown { font-size: 3rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.progress { width: 100%; height: 8px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.progress div { height: 100%; background: var(--primary); transition: width 1s linear; }
 .result-icon {
   display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%;
   background: var(--ok-bg); color: var(--ok-fg); font-size: 2rem; font-weight: 700;

@@ -273,6 +273,23 @@ paths:
   /machines/{id}/status:
     parameters:
       - $ref: "#/components/parameters/id"
+    get:
+      tags: [machines]
+      summary: Public status for the QR scan page (countdown)
+      description: No login needed, so the customer's phone can poll it. Returns the machine name, its status and the seconds left of the running cycle (0 when not in use).
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: { type: string, example: Washer 1 }
+                  status: { $ref: "#/components/schemas/Status" }
+                  seconds_left: { type: integer, example: 1260 }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
     patch:
       tags: [machines]
       security: [{ bearerAuth: [] }]

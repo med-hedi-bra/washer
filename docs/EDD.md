@@ -87,7 +87,7 @@ CREATE TABLE sessions (               -- one row per login
 AutoMigrate only adds tables/columns/indexes; it never drops or alters existing columns. Adopt a versioned migration tool before changing the schema in production.
 
 ## API
-"Login" = `Authorization: Bearer <token>` from `POST /auth/google`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/machines/{id}/start`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
+"Login" = `Authorization: Bearer <token>` from `POST /auth/google`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/machines/{id}/start`, `/machines/{id}/status`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
@@ -105,6 +105,7 @@ AutoMigrate only adds tables/columns/indexes; it never drops or alters existing 
 | `PUT /machines/{id}` (login) | `{name,type,capacity_kg?}` (full replace; status untouched) | 200 machine | 404, 409 duplicate name, 422 |
 | `PATCH /machines/{id}/status` (login) | `{status}` | 200 machine | 404, 422 |
 | `POST /machines/{id}/start` | | 200 machine (`in_use`, `in_use_until` set) | 404, 409 not `available` |
+| `GET /machines/{id}/status` | | 200 `{name, status, seconds_left}` (public, for the scan page) | 404 |
 | `GET /machines/{id}/qr.png` | | 200 PNG | 404 |
 | `GET /healthz` | | 200 `{"status":"ok"}` | 503 |
 | `GET /docs` | | Swagger UI | |
@@ -116,7 +117,7 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 
 ### QR scan flow
 1. `GET /machines/{id}/qr.png` encodes `PUBLIC_URL/?scan={id}` (the UI, not the API: a scan is a browser GET, and a GET must not change state).
-2. The UI sees `?scan=` and shows a customer page with a "Start machine" button; clicking it calls `POST /machines/{id}/start` (nothing is sent just by opening the page).
+2. The UI sees `?scan=` and shows a customer page driven by the public `GET /machines/{id}/status` (polled every 5 s, and when the phone is unlocked again): a "Start" button when the machine is `available`; clicking it calls `POST /machines/{id}/start` (nothing is sent just by opening the page). While `in_use` it shows a countdown (the API returns `seconds_left`, so the phone's clock does not matter; the page ticks locally between polls) and a progress bar. When a machine it saw running becomes `available`, it shows "done", vibrates (if supported) and changes the tab title. A second person scanning a running machine sees the same countdown. This only works while the page is open: notifying a closed page needs Web Push (not built yet).
 3. `start` is one atomic `UPDATE ... WHERE status='available'`: `available` -> `in_use`, `in_use_until = now + the laundromat's cycle_seconds`, and a `usages` row is inserted in the same transaction. Busy or `out_of_service` machines give 409.
 4. `releaseLoop` (goroutine in `main.go`, every 1 s) sets `in_use` machines with `in_use_until <= now` back to `available`. State is in the DB, so restarts just catch up. A manual `PATCH /status` clears `in_use_until`, so a machine an operator sets to `in_use` is never auto-released.
 5. The admin table polls every 2 s to show scans and releases.

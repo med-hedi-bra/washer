@@ -39,6 +39,7 @@ Admins sign in with Google (any Google account) to manage laundromats and machin
 | F14 | Per-laundromat settings: cycle length (seconds) and price per cycle |
 | F15 | Usage history: every cycle started by a QR scan is recorded (machine, time, duration, price); the dashboard shows the last 24 h totals and the latest cycles |
 | F16 | Light and dark theme (follows the system by default, switchable, remembered) |
+| F17 | The scan page shows the machine name, a live countdown while it runs, and a "done" message when the cycle ends (while the page is open) |
 
 ## Non-functional
 - Go stdlib `net/http` only for routing (no gorilla/mux/chi).

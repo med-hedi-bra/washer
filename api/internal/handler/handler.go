@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -46,6 +47,7 @@ func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID
 	mux.HandleFunc("PATCH /machines/{id}/status", h.requireLogin(h.updateStatus))
 	// Public on purpose: customers scan the QR code without an account.
 	mux.HandleFunc("POST /machines/{id}/start", h.startMachine)
+	mux.HandleFunc("GET /machines/{id}/status", h.machineStatus) // the scan page polls it for the countdown
 	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR) // opened as a plain link, so it cannot send a token
 	return cors(recoverer(logger(mux)))
 }
@@ -288,6 +290,25 @@ func (h *Handler) startMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+// machineStatus is public (the customer's scan page polls it) and exposes only what a countdown needs.
+// It gives the seconds left rather than a timestamp, so the phone's clock does not matter.
+func (h *Handler) machineStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	m, err := h.s.GetMachine(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	secondsLeft := 0
+	if m.Status == model.StatusInUse && m.InUseUntil != nil {
+		secondsLeft = max(0, int(math.Ceil(time.Until(*m.InUseUntil).Seconds())))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": m.Name, "status": m.Status, "seconds_left": secondsLeft})
 }
 
 // machineQR returns a PNG QR code of the scan page URL for this machine.

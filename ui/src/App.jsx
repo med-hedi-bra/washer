@@ -121,41 +121,119 @@ function Login({ onLogin, theme, onToggleTheme }) {
   )
 }
 
-// Customer page: the customer taps the button to start the machine.
+// 90 -> "01:30", 5400 -> "1:30:00"
+function formatClock(seconds) {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const pad = (n) => String(n).padStart(2, '0')
+  return h ? `${h}:${pad(m)}:${pad(seconds % 60)}` : `${pad(m)}:${pad(seconds % 60)}`
+}
+
+// Customer page (opened by scanning a QR code). Everything shown comes from the machine's public
+// status, polled every few seconds: a Start button, a countdown while it runs, and "done" at the end.
 function ScanPage({ machineId }) {
-  const [result, setResult] = useState(null) // { machine } or { error }
+  const [info, setInfo] = useState(null) // { name, status, seconds_left } from the API
+  const [endsAt, setEndsAt] = useState(0) // browser time when the cycle ends (the countdown ticks locally)
+  const [total, setTotal] = useState(0) // cycle length in seconds, for the progress bar
+  const [wasRunning, setWasRunning] = useState(false) // seen running on this page: so "available" now means done
+  const [now, setNow] = useState(Date.now())
   const [starting, setStarting] = useState(false)
+  const [error, setError] = useState('')
+
+  async function refresh() {
+    try {
+      const s = await api.machineStatus(machineId)
+      setInfo(s)
+      setError('')
+      if (s.status === 'in_use') {
+        setWasRunning(true)
+        setEndsAt(Date.now() + s.seconds_left * 1000)
+        setTotal((t) => t || s.seconds_left)
+      }
+    } catch (e) {
+      setError(e.message)
+    }
+  }
 
   async function start() {
     setStarting(true)
+    setError('')
     try {
-      setResult({ machine: await api.startMachine(machineId) })
+      await api.startMachine(machineId)
+      await refresh()
     } catch (e) {
-      setResult({ error: e.message })
-      setStarting(false) // allow retry after an error
+      setError(e.message)
     }
+    setStarting(false)
   }
+
+  useEffect(() => {
+    refresh()
+    const poll = setInterval(refresh, 5000)
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    document.addEventListener('visibilitychange', refresh) // phone unlocked: resync right away
+    return () => {
+      clearInterval(poll)
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+
+  const left = Math.max(0, Math.ceil((endsAt - now) / 1000))
+  const done = wasRunning && info?.status === 'available'
+
+  useEffect(() => {
+    if (left === 0 && info?.status === 'in_use') refresh() // the countdown ended: do not wait for the next poll
+  }, [left])
+
+  useEffect(() => {
+    if (!done) return
+    navigator.vibrate?.([300, 150, 300]) // phones that support it
+    document.title = 'Done! - Washer'
+  }, [done])
 
   return (
     <div className="scan-page">
       <div className="scan-card">
         <div className="brand"><Logo size={32} /> <span>Washer</span></div>
-        {result?.machine ? (
+
+        {!info && !error && <p className="muted">Loading...</p>}
+
+        {done && (
           <>
             <div className="result-icon">✓</div>
-            <h2>{result.machine.name} started</h2>
-            <p className="muted">Your cycle is running. The machine frees itself in a few seconds.</p>
+            <h2>{info.name} is done</h2>
+            <p className="muted">Your cycle is finished. Your laundry is ready.</p>
           </>
-        ) : (
+        )}
+
+        {info?.status === 'in_use' && (
           <>
-            <h2>Start machine #{machineId}</h2>
+            <h2>{info.name} is running</h2>
+            <div className="countdown">{formatClock(left)}</div>
+            <div className="progress"><div style={{ width: `${total ? 100 - (left / total) * 100 : 0}%` }} /></div>
+            <p className="muted">Keep this page open: it tells you when the cycle is over.</p>
+          </>
+        )}
+
+        {info?.status === 'available' && !done && (
+          <>
+            <h2>Start {info.name}</h2>
             <p className="muted">Tap the button to start your cycle.</p>
             <button className="btn big" onClick={start} disabled={starting}>
               {starting ? 'Starting...' : 'Start machine'}
             </button>
           </>
         )}
-        {result?.error && <p className="notice error">{result.error}</p>}
+
+        {info?.status === 'out_of_service' && (
+          <>
+            <h2>{info.name}</h2>
+            <p className="notice error">This machine is out of service.</p>
+          </>
+        )}
+
+        {error && <p className="notice error">{error}</p>}
       </div>
     </div>
   )
