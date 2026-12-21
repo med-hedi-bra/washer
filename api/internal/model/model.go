@@ -38,6 +38,10 @@ type Laundromat struct {
 	City      string    `json:"city" gorm:"not null"`
 	CreatedAt time.Time `json:"created_at"`
 
+	// Owner (the user who created it). Nullable so laundromats created before logins existed still migrate;
+	// they have no owner and nobody sees them.
+	UserID *int64 `json:"-" gorm:"index"`
+
 	Machines []Machine `json:"-" gorm:"constraint:OnDelete:CASCADE"`
 }
 

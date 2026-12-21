@@ -66,7 +66,7 @@ func (h *Handler) createLaundromat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	s, err := h.s.CreateLaundromat(r.Context(), in)
+	s, err := h.s.CreateLaundromat(r.Context(), currentUser(r).ID, in)
 	if err != nil {
 		fail(w, err)
 		return
@@ -75,7 +75,7 @@ func (h *Handler) createLaundromat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listLaundromats(w http.ResponseWriter, r *http.Request) {
-	list, err := h.s.ListLaundromats(r.Context())
+	list, err := h.s.ListLaundromats(r.Context(), currentUser(r).ID)
 	if err != nil {
 		fail(w, err)
 		return
@@ -88,7 +88,7 @@ func (h *Handler) getLaundromat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s, err := h.s.GetLaundromat(r.Context(), id)
+	s, err := h.s.GetLaundromat(r.Context(), currentUser(r).ID, id)
 	if err != nil {
 		fail(w, err)
 		return
@@ -109,6 +109,10 @@ func (h *Handler) createMachine(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
+	if _, err := h.s.GetLaundromat(r.Context(), currentUser(r).ID, id); err != nil { // 404 if not yours
+		fail(w, err)
+		return
+	}
 	m, err := h.s.CreateMachine(r.Context(), id, in)
 	if err != nil {
 		fail(w, err)
@@ -127,7 +131,7 @@ func (h *Handler) listMachines(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid status filter")
 		return
 	}
-	if _, err := h.s.GetLaundromat(r.Context(), id); err != nil { // 404 for unknown laundromat
+	if _, err := h.s.GetLaundromat(r.Context(), currentUser(r).ID, id); err != nil { // 404 for unknown laundromat
 		fail(w, err)
 		return
 	}
@@ -144,7 +148,7 @@ func (h *Handler) getMachine(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	m, err := h.s.GetMachine(r.Context(), id)
+	m, err := h.s.GetMachineOfUser(r.Context(), currentUser(r).ID, id)
 	if err != nil {
 		fail(w, err)
 		return
@@ -163,6 +167,10 @@ func (h *Handler) updateMachine(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := in.Validate(); msg != "" {
 		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	if _, err := h.s.GetMachineOfUser(r.Context(), currentUser(r).ID, id); err != nil { // 404 if not yours
+		fail(w, err)
 		return
 	}
 	m, err := h.s.UpdateMachine(r.Context(), id, in)
@@ -186,6 +194,10 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if !in.Status.Valid() {
 		writeError(w, http.StatusUnprocessableEntity, "status must be one of: available, in_use, out_of_service")
+		return
+	}
+	if _, err := h.s.GetMachineOfUser(r.Context(), currentUser(r).ID, id); err != nil { // 404 if not yours
+		fail(w, err)
 		return
 	}
 	m, err := h.s.UpdateMachineStatus(r.Context(), id, in.Status)

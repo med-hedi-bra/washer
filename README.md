@@ -16,6 +16,7 @@ Everything runs in Docker; no local Go or Postgres needed.
                   #   API -> http://localhost:8080  (Swagger: /docs)
                   #   pgAdmin -> http://localhost:5050  (DB password: washer)
     make logs
+    make seed EMAIL=you@gmail.com   # 5 sample laundromats + 27 machines owned by that user (safe to run again)
     make down     # stop (make reset also wipes the DB)
 
 ## Google login

@@ -1,37 +1,91 @@
 #!/usr/bin/env bash
-# Seeds sample data through the API. Usage: scripts/seed.sh [base_url]
-# Run it once on an empty DB (a second run gets 409 on duplicate machine names).
+# Seeds sample laundromats and machines for one user, through the API.
+# Usage: scripts/seed.sh you@gmail.com [base_url]     (or: make seed EMAIL=you@gmail.com)
+#
+# - Use the email you sign in with: the data is owned by that user, so only they see it.
+# - Safe to run again: a laundromat or machine that already exists (same name) is reused, and the
+#   statuses below are only applied to machines created by this run.
+# - How it logs in: it creates the user if needed and a 10 minute session straight in the DB
+#   (needs the stack up: `make up`), uses that token for the API calls, and deletes it when done.
 set -euo pipefail
-API="${1:-http://localhost:8080}"
+cd "$(dirname "$0")/.."
 
-post() { curl -sf -X POST "$API$1" -H 'Content-Type: application/json' -d "$2"; }
-# prints the "id" of the JSON response
-id() { sed -E 's/.*"id":([0-9]+).*/\1/'; }
+EMAIL="${1:?usage: scripts/seed.sh you@gmail.com [base_url]}"
+API="${2:-http://localhost:8080}"
+[[ "$EMAIL" =~ ^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$ ]] || { echo "invalid email: $EMAIL" >&2; exit 1; }
 
-laundromat() { post /laundromats "{\"name\":\"$1\",\"address\":\"$2\",\"city\":\"$3\"}" | id; }
-machine()    { post "/laundromats/$1/machines" "{\"name\":\"$2\",\"type\":\"$3\",\"capacity_kg\":$4}" | id; }
-status()     { curl -sf -X PATCH "$API/machines/$1/status" -H 'Content-Type: application/json' -d "{\"status\":\"$2\"}" >/dev/null; }
+# ---- login ----
 
-L1=$(laundromat "Laverie Bastille" "12 Rue de la Roquette" "Paris")
-L2=$(laundromat "Lavomatic Vieux-Port" "5 Quai du Port" "Marseille")
-L3=$(laundromat "Laverie Part-Dieu" "88 Cours Lafayette" "Lyon")
+db_sql() { docker compose exec -T db psql -U washer -d washer -qtAX -c "$1"; }
 
-machine "$L1" "Washer 1" washer 8  >/dev/null
-W2=$(machine "$L1" "Washer 2" washer 10)
-machine "$L1" "Washer 3" washer 14 >/dev/null
-D1=$(machine "$L1" "Dryer 1" dryer 10)
-machine "$L1" "Dryer 2" dryer 14 >/dev/null
+TOKEN="seed-$(cat /proc/sys/kernel/random/uuid)"
+cleanup() { db_sql "DELETE FROM sessions WHERE token = '$TOKEN'" >/dev/null || true; }
+trap cleanup EXIT
 
-machine "$L2" "Washer 1" washer 7  >/dev/null
-W2b=$(machine "$L2" "Washer 2" washer 12)
-machine "$L2" "Dryer 1" dryer 12 >/dev/null
+db_sql "INSERT INTO users (email, name, created_at) VALUES ('$EMAIL', split_part('$EMAIL', '@', 1), now()) ON CONFLICT (email) DO NOTHING;
+        INSERT INTO sessions (token, user_id, expires_at) SELECT '$TOKEN', id, now() + interval '10 minutes' FROM users WHERE email = '$EMAIL';"
 
-machine "$L3" "Washer 1" washer 9  >/dev/null
-D1c=$(machine "$L3" "Dryer 1" dryer 9)
+# ---- helpers ----
 
-status "$W2" in_use
-status "$D1" out_of_service
-status "$W2b" in_use
-status "$D1c" in_use
+call() { curl -sf -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }
 
-echo "Seeded 3 laundromats and 9 machines."
+# first "id" of a JSON object in $1 whose "name" is $2 (the API lists objects as {"id":1,...,"name":"X",...})
+find_id() { grep -o "\"id\":[0-9]*,[^{}]*\"name\":\"$2\"" <<<"$1" | head -1 | sed -E 's/^"id":([0-9]+),.*/\1/' || true; }
+# "id" of a freshly created object: {"id":7,...}
+created_id() { sed -E 's/^\{"id":([0-9]+),.*/\1/'; }
+
+# laundromat_id NAME ADDRESS CITY: prints the id, creating the laundromat if it does not exist yet
+laundromat_id() {
+  local id
+  id=$(find_id "$(call "$API/laundromats")" "$1")
+  if [[ -z $id ]]; then
+    id=$(call -X POST "$API/laundromats" -d "{\"name\":\"$1\",\"address\":\"$2\",\"city\":\"$3\"}" | created_id)
+  fi
+  echo "$id"
+}
+
+# add_machine LAUNDROMAT_ID "name:type:capacity_kg[:status]": creates the machine unless it exists.
+# A status other than available is set only on creation. Statuses set this way never auto-release
+# (like any manual status change); scan a machine's QR code to see a real cycle.
+add_machine() {
+  local laundromat=$1 name type kg status id
+  IFS=: read -r name type kg status <<<"$2"
+  id=$(find_id "$(call "$API/laundromats/$laundromat/machines")" "$name")
+  [[ -z $id ]] || return 0
+  id=$(call -X POST "$API/laundromats/$laundromat/machines" -d "{\"name\":\"$name\",\"type\":\"$type\",\"capacity_kg\":$kg}" | created_id)
+  if [[ -n $status ]]; then
+    call -X PATCH "$API/machines/$id/status" -d "{\"status\":\"$status\"}" >/dev/null
+  fi
+}
+
+# seed NAME ADDRESS CITY MACHINE...
+seed() {
+  local name=$1 city=$3 laundromat machine
+  laundromat=$(laundromat_id "$1" "$2" "$3")
+  shift 3
+  for machine in "$@"; do add_machine "$laundromat" "$machine"; done
+  echo "  $name ($city): $# machines"
+}
+
+# ---- data ----
+
+echo "Seeding $API for $EMAIL"
+
+seed "Laverie Bastille" "12 Rue de la Roquette" "Paris" \
+  "Washer 1:washer:8" "Washer 2:washer:10:in_use" "Washer 3:washer:14" "Washer 4:washer:18" \
+  "Dryer 1:dryer:10:out_of_service" "Dryer 2:dryer:14" "Dryer 3:dryer:14:in_use"
+
+seed "Lavomatic Vieux-Port" "5 Quai du Port" "Marseille" \
+  "Washer 1:washer:7" "Washer 2:washer:12:in_use" "Washer 3:washer:12" \
+  "Dryer 1:dryer:12" "Dryer 2:dryer:16:out_of_service"
+
+seed "Laverie Part-Dieu" "88 Cours Lafayette" "Lyon" \
+  "Washer 1:washer:9" "Washer 2:washer:9:in_use" "Washer 3:washer:16" "Dryer 1:dryer:9:in_use" "Dryer 2:dryer:9"
+
+seed "Bulle Express" "3 Place du Capitole" "Toulouse" \
+  "Washer 1:washer:8" "Washer 2:washer:8" "Washer 3:washer:11:out_of_service" "Dryer 1:dryer:11" "Dryer 2:dryer:11"
+
+seed "Eco Lavage Chartrons" "41 Cours du Chapeau Rouge" "Bordeaux" \
+  "Washer 1:washer:7" "Washer 2:washer:10:in_use" "Washer 3:washer:14" "Washer 4:washer:20" "Dryer 1:dryer:12"
+
+echo "Done. Sign in as $EMAIL to see it."

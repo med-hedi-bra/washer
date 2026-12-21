@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"washer-api/internal/model"
 
 	"washer-api/internal/repository"
 )
@@ -89,10 +92,19 @@ func (h *Handler) verifyGoogleToken(idToken string) (email, name string, err err
 	return claims.Email, claims.Name, nil
 }
 
-// requireLogin lets the request through only with a valid "Authorization: Bearer <session token>".
+type userKey struct{}
+
+// currentUser returns the logged-in user. Only valid inside a handler wrapped by requireLogin.
+func currentUser(r *http.Request) model.User {
+	return r.Context().Value(userKey{}).(model.User)
+}
+
+// requireLogin lets the request through only with a valid "Authorization: Bearer <session token>",
+// and makes the user available to the handler through currentUser.
 func (h *Handler) requireLogin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, err := h.s.GetUserByToken(r.Context(), bearerToken(r)); err != nil {
+		user, err := h.s.GetUserByToken(r.Context(), bearerToken(r))
+		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				writeError(w, http.StatusUnauthorized, "login required")
 			} else {
@@ -100,7 +112,7 @@ func (h *Handler) requireLogin(next http.HandlerFunc) http.HandlerFunc {
 			}
 			return
 		}
-		next(w, r)
+		next(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
 	}
 }
 

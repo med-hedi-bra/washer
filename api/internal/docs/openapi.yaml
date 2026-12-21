@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Washer API
   version: 1.0.0
-  description: Manage laundromat laundromats, their machines, and machine status.
+  description: Manage laundromats, their machines, and machine status. Each laundromat belongs to the user who created it; a logged-in user only sees their own laundromats and machines (others give 404).
 servers:
   - url: http://localhost:8080
 tags:

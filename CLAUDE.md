@@ -20,11 +20,12 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 - DB access goes through GORM in `repository`. Schema comes from model structs via `AutoMigrate` (no SQL migration files).
 - Errors: JSON `{"error":"..."}`; 400 bad id/JSON, 401 login required, 404 not found, 409 duplicate, 422 validation.
 - Auth: Google SSO (`handler/auth.go`). `POST /auth/google` swaps a Google ID token for a DB session token; protected routes are wrapped in `requireLogin` in `handler.New`. Start (QR scan), `qr.png`, `/healthz` and docs are public on purpose. New routes: decide public vs `requireLogin`.
+- Ownership: a laundromat belongs to its creator (`laundromats.user_id`). Login routes must scope by `currentUser(r).ID` (repository `...(userID, id)` methods); other users' data is 404, never 403.
 - Machine statuses: `available`, `in_use`, `out_of_service` (changed via `PATCH /machines/{id}/status`, `POST /machines/{id}/start` (QR scan: `available` -> `in_use`), and the auto-release job in `main.go` (`in_use` -> `available` after `CYCLE_SECONDS`)).
 - When adding or changing an endpoint, update `api/internal/docs/openapi.yaml` by hand and `docs/EDD.md`.
 
 ## Running (everything in Docker, nothing runs locally)
-- `make up` / `make down` / `make reset` (wipes DB) / `make logs` / `make vet` (needs `make`; otherwise use the `docker compose` commands in the Makefile).
+- `make up` / `make down` / `make reset` (wipes DB) / `make logs` / `make vet` / `make seed EMAIL=you@gmail.com` (sample data for that user, `scripts/seed.sh`, idempotent) (needs `make`; otherwise use the `docker compose` commands in the Makefile).
 - UI at http://localhost:5173 (Vite dev server in Docker, live reload). The browser calls the API directly at `http://<page host>:8080` (`ui/src/api.js`, override with `VITE_API_URL`); no Vite proxy, so the API has a CORS middleware (`handler.go`).
 - pgAdmin at http://localhost:5050 to inspect the DB (no login in dev; the `washer (docker)` server is preconfigured from `pgadmin/servers.json`, password `washer`).
 - API at http://localhost:8080, Swagger UI at http://localhost:8080/docs.

@@ -73,27 +73,29 @@ func mapErr(err error) error {
 	return err
 }
 
-func (d *DB) CreateLaundromat(ctx context.Context, n model.NewLaundromat) (model.Laundromat, error) {
+func (d *DB) CreateLaundromat(ctx context.Context, userID int64, n model.NewLaundromat) (model.Laundromat, error) {
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
-	s := model.Laundromat{Name: n.Name, Address: n.Address, City: n.City}
+	s := model.Laundromat{Name: n.Name, Address: n.Address, City: n.City, UserID: &userID}
 	err := tx.Create(&s).Error
 	return s, mapErr(err)
 }
 
-func (d *DB) ListLaundromats(ctx context.Context) ([]model.Laundromat, error) {
+// ListLaundromats returns only the laundromats owned by userID.
+func (d *DB) ListLaundromats(ctx context.Context, userID int64) ([]model.Laundromat, error) {
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
 	out := []model.Laundromat{}
-	err := tx.Order("id").Find(&out).Error
+	err := tx.Where("user_id = ?", userID).Order("id").Find(&out).Error
 	return out, mapErr(err)
 }
 
-func (d *DB) GetLaundromat(ctx context.Context, id int64) (model.Laundromat, error) {
+// GetLaundromat returns ErrNotFound if the laundromat does not exist or belongs to someone else.
+func (d *DB) GetLaundromat(ctx context.Context, userID, id int64) (model.Laundromat, error) {
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
 	var s model.Laundromat
-	err := tx.First(&s, id).Error
+	err := tx.Where("user_id = ?", userID).First(&s, id).Error
 	return s, mapErr(err)
 }
 
@@ -126,6 +128,16 @@ func (d *DB) GetMachine(ctx context.Context, id int64) (model.Machine, error) {
 	defer cancel()
 	var m model.Machine
 	err := tx.First(&m, id).Error
+	return m, mapErr(err)
+}
+
+// GetMachineOfUser is GetMachine for logged-in users: ErrNotFound if the machine's laundromat is not theirs.
+func (d *DB) GetMachineOfUser(ctx context.Context, userID, id int64) (model.Machine, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	var m model.Machine
+	err := tx.Joins("JOIN laundromats ON laundromats.id = machines.laundromat_id").
+		Where("laundromats.user_id = ?", userID).First(&m, id).Error
 	return m, mapErr(err)
 }
 

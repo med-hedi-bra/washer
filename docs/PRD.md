@@ -32,6 +32,7 @@ Admins sign in with Google (any Google account) to manage laundromats and machin
 | F7 | `GET /healthz` checks the API and DB |
 | F8 | Edit a machine (name, type, capacity_kg); status stays changeable only via F6 |
 | F9 | QR code per machine; scanning it starts the machine (`available` -> `in_use`) |
+| F12 | A laundromat belongs to the user who created it; each user sees and edits only their own laundromats and machines |
 | F11 | Sign in with Google; all management endpoints require login (QR start, QR image and health stay public) |
 | F10 | A started machine returns to `available` automatically after 10 s (configurable) |
 
