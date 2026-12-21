@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 
 	"washer-api/internal/model"
@@ -31,7 +32,7 @@ func Open(dsn string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}); err != nil {
+	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}, &model.User{}, &model.Session{}); err != nil {
 		return nil, err
 	}
 	return &DB{db: g}, nil
@@ -184,4 +185,38 @@ func (d *DB) ReleaseExpired(ctx context.Context) (int64, error) {
 	res := tx.Model(&model.Machine{}).Where("status = ? AND in_use_until <= ?", model.StatusInUse, now).
 		Updates(map[string]any{"status": model.StatusAvailable, "status_updated_at": now, "in_use_until": nil})
 	return res.RowsAffected, mapErr(res.Error)
+}
+
+// UpsertUser creates the user on first login, or refreshes the name on later ones.
+func (d *DB) UpsertUser(ctx context.Context, email, name string) (model.User, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	u := model.User{Email: email, Name: name}
+	err := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "email"}},
+		DoUpdates: clause.AssignmentColumns([]string{"name"}),
+	}).Create(&u).Error
+	return u, mapErr(err)
+}
+
+func (d *DB) CreateSession(ctx context.Context, token string, userID int64, ttl time.Duration) error {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	return mapErr(tx.Create(&model.Session{Token: token, UserID: userID, ExpiresAt: time.Now().Add(ttl)}).Error)
+}
+
+// GetUserByToken returns the user of a session that has not expired (ErrNotFound otherwise).
+func (d *DB) GetUserByToken(ctx context.Context, token string) (model.User, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	var u model.User
+	err := tx.Joins("JOIN sessions ON sessions.user_id = users.id").
+		Where("sessions.token = ? AND sessions.expires_at > ?", token, time.Now()).First(&u).Error
+	return u, mapErr(err)
+}
+
+func (d *DB) DeleteSession(ctx context.Context, token string) error {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	return mapErr(tx.Delete(&model.Session{}, "token = ?", token).Error)
 }

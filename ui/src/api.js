@@ -2,17 +2,35 @@
 // Default: same host as the page, port 8080 (localhost:8080 on your PC). Override with VITE_API_URL.
 export const API_URL = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8080`
 
+// The login ({ token, user }) lives in localStorage so a page refresh keeps you signed in.
+const SESSION_KEY = 'washer_session'
+export const getSession = () => JSON.parse(localStorage.getItem(SESSION_KEY) || 'null')
+export const saveSession = (session) => localStorage.setItem(SESSION_KEY, JSON.stringify(session))
+export const clearSession = () => localStorage.removeItem(SESSION_KEY)
+
 async function request(path, options = {}) {
+  const session = getSession()
   const res = await fetch(API_URL + path, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(session && { Authorization: `Bearer ${session.token}` }),
+    },
     ...options,
   })
+  if (res.status === 401 && session) {
+    // expired or revoked: back to the login screen
+    clearSession()
+    window.location.reload()
+  }
   const data = await res.json().catch(() => null)
   if (!res.ok) throw new Error(data?.error || res.statusText)
   return data
 }
 
 export const api = {
+  loginWithGoogle: (credential) =>
+    request('/auth/google', { method: 'POST', body: JSON.stringify({ credential }) }),
+  logout: () => request('/auth/logout', { method: 'POST' }),
   listLaundromats: () => request('/laundromats'),
   createLaundromat: (body) =>
     request('/laundromats', { method: 'POST', body: JSON.stringify(body) }),
