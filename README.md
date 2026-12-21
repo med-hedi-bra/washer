@@ -18,7 +18,16 @@ Everything runs in Docker; no local Go or Postgres needed.
     make logs
     make down     # stop (make reset also wipes the DB)
 
+## Google login
+Put your OAuth Web client ID in a `.env` file next to `docker-compose.yml` (see `docs/EDD.md`, "Google login flow"):
+
+    GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+
 ## Endpoints
+All except `/auth/google`, `/machines/{id}/start`, `/machines/{id}/qr.png`, `/healthz` and `/docs` need `Authorization: Bearer <token>` (from `POST /auth/google`).
+
+    POST   /auth/google                      {credential}  Google ID token -> {token,user}
+    POST   /auth/logout
     POST   /laundromats                      {name,address,city}
     GET    /laundromats | /laundromats/{id}
     POST   /laundromats/{id}/machines        {name,type: washer|dryer,capacity_kg?}

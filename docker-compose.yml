@@ -21,6 +21,7 @@ services:
       PORT: "8080"
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5173}   # put your LAN IP here so phones can scan: http://192.168.x.x:5173
       CYCLE_SECONDS: "10"                                # how long a scan keeps a machine in_use
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}            # Google OAuth Web client ID (put it in .env)
     ports:
       - "8080:8080"
     depends_on:
@@ -29,6 +30,8 @@ services:
 
   ui:
     build: ./ui
+    environment:
+      VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}       # same client ID, used by the Sign in with Google button
     ports:
       - "5173:5173"
     volumes:
