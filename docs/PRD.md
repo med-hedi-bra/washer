@@ -15,10 +15,10 @@ Operators have no single place to see which machines in which laundromat are fre
 - List laundromats and a laundromat's machines (with status).
 
 ## Non-goals (v1)
-Auth/users, payments, reservations, real IoT/hardware integration, multi-tenant, pagination, status history.
+Roles/permissions, payments, reservations, real IoT/hardware integration, multi-tenant, pagination, status history.
 
 ## Users
-Single trusted client (admin app or script). No auth in v1.
+Admins sign in with Google (any Google account) to manage laundromats and machines. Customers scan a QR code and start a machine without an account.
 
 ## Functional requirements
 | ID | Requirement |
@@ -32,6 +32,7 @@ Single trusted client (admin app or script). No auth in v1.
 | F7 | `GET /healthz` checks the API and DB |
 | F8 | Edit a machine (name, type, capacity_kg); status stays changeable only via F6 |
 | F9 | QR code per machine; scanning it starts the machine (`available` -> `in_use`) |
+| F11 | Sign in with Google; all management endpoints require login (QR start, QR image and health stay public) |
 | F10 | A started machine returns to `available` automatically after 10 s (configurable) |
 
 ## Non-functional

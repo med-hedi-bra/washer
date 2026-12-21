@@ -11,6 +11,8 @@ type Config struct {
 	DatabaseURL string
 	PublicURL   string        // base URL of the UI, encoded in QR codes (phones must be able to reach it)
 	Cycle       time.Duration // how long a machine stays in_use after a scan
+
+	GoogleClientID string // OAuth "Web application" client ID; the Google ID token must be issued for it
 }
 
 func Load() Config {
@@ -23,6 +25,8 @@ func Load() Config {
 		DatabaseURL: getenv("DATABASE_URL", "postgres://washer:washer@localhost:5432/washer?sslmode=disable"),
 		PublicURL:   getenv("PUBLIC_URL", "http://localhost:5173"),
 		Cycle:       time.Duration(secs) * time.Second,
+
+		GoogleClientID: os.Getenv("GOOGLE_CLIENT_ID"),
 	}
 }
 

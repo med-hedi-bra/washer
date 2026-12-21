@@ -25,9 +25,13 @@ func main() {
 	}
 	defer db.Close()
 
+	if cfg.GoogleClientID == "" {
+		slog.Warn("GOOGLE_CLIENT_ID is not set: Google login is disabled")
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           handler.New(db, cfg.PublicURL, cfg.Cycle),
+		Handler:           handler.New(db, cfg.PublicURL, cfg.Cycle, cfg.GoogleClientID),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
