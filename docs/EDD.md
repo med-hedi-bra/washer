@@ -35,7 +35,7 @@ Layers: handler → repository → Postgres. The handler holds a `*repository.DB
 - `ui` service: `node:22-alpine` running the Vite dev server on `5173` (`./ui` mounted for live reload). Dev-only setup; a production build would serve `vite build` output from nginx.
 - `pgadmin` service: `dpage/pgadmin4` on `5050`, dev-only, runs without a login screen. It registers the `db` server from `pgadmin/servers.json`; enter the DB password (`washer`) when connecting. Its state (saved password, settings) persists in the `pgadmin_data` volume (wiped by `make reset`). Takes ~1 min to start.
 - Ports: UI `5173`, API `8080`, Postgres `5432`, pgAdmin `5050`.
-- The browser calls the Go API directly (`ui/src/api.js`: `http://<page host>:8080`, i.e. `localhost:8080` on the dev PC; override with `VITE_API_URL`). There is no Vite proxy. The API therefore has a CORS middleware (`cors` in `handler.go`, `Access-Control-Allow-Origin: *`, dev only: no auth/cookies; restrict before going public).
+- The browser calls the Go API directly (`ui/src/api.js`: `http://<page host>:8080`, i.e. `localhost:8080` on the dev PC; override with `VITE_API_URL`). There is no Vite proxy. The API therefore has a CORS middleware (`cors` in `handler.go`, `Access-Control-Allow-Origin: *`, dev only: auth uses a Bearer header, not cookies; restrict before going public).
 
 ## Data model (GORM structs in `api/internal/model/model.go`; equivalent SQL shown for reference)
 ```sql
@@ -60,20 +60,35 @@ CREATE TABLE machines (
   UNIQUE (laundromat_id, name)
 );
 CREATE INDEX machines_laundromat_status_idx ON machines(laundromat_id, status);
+CREATE TABLE users (
+  id BIGSERIAL PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE sessions (               -- one row per login
+  token TEXT PRIMARY KEY,             -- random, sent by the UI as a Bearer token
+  user_id BIGINT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL     -- 7 days; expired rows are ignored (never purged in v1)
+);
 ```
 AutoMigrate only adds tables/columns/indexes; it never drops or alters existing columns. Adopt a versioned migration tool before changing the schema in production.
 
 ## API
+"Login" = `Authorization: Bearer <token>` from `POST /auth/google`; without it you get 401. Public: `/auth/google`, `/machines/{id}/start`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
+
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
-| `POST /laundromats` | `{name,address,city}` | 201 laundromat | 400, 422 |
-| `GET /laundromats` | | 200 `[laundromat]` | |
-| `GET /laundromats/{id}` | | 200 laundromat | 404 |
-| `POST /laundromats/{id}/machines` | `{name,type,capacity_kg?}` | 201 machine | 404 laundromat, 409 duplicate name, 422 |
-| `GET /laundromats/{id}/machines?status=` | | 200 `[machine]` | 404, 422 bad status |
-| `GET /machines/{id}` | | 200 machine | 404 |
-| `PUT /machines/{id}` | `{name,type,capacity_kg?}` (full replace; status untouched) | 200 machine | 404, 409 duplicate name, 422 |
-| `PATCH /machines/{id}/status` | `{status}` | 200 machine | 404, 422 |
+| `POST /auth/google` | `{credential}` (Google ID token) | 200 `{token, user}` | 400, 401 bad token, 503 `GOOGLE_CLIENT_ID` unset |
+| `POST /auth/logout` (login) | | 204 | 401 |
+| `POST /laundromats` (login) | `{name,address,city}` | 201 laundromat | 400, 422 |
+| `GET /laundromats` (login) | | 200 `[laundromat]` | |
+| `GET /laundromats/{id}` (login) | | 200 laundromat | 404 |
+| `POST /laundromats/{id}/machines` (login) | `{name,type,capacity_kg?}` | 201 machine | 404 laundromat, 409 duplicate name, 422 |
+| `GET /laundromats/{id}/machines?status=` (login) | | 200 `[machine]` | 404, 422 bad status |
+| `GET /machines/{id}` (login) | | 200 machine | 404 |
+| `PUT /machines/{id}` (login) | `{name,type,capacity_kg?}` (full replace; status untouched) | 200 machine | 404, 409 duplicate name, 422 |
+| `PATCH /machines/{id}/status` (login) | `{status}` | 200 machine | 404, 422 |
 | `POST /machines/{id}/start` | | 200 machine (`in_use`, `in_use_until` set) | 404, 409 not `available` |
 | `GET /machines/{id}/qr.png` | | 200 PNG | 404 |
 | `GET /healthz` | | 200 `{"status":"ok"}` | 503 |
@@ -84,12 +99,20 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 
 ### QR scan flow
 1. `GET /machines/{id}/qr.png` encodes `PUBLIC_URL/?scan={id}` (the UI, not the API: a scan is a browser GET, and a GET must not change state).
-2. The UI sees `?scan=` and shows a customer page that calls `POST /machines/{id}/start`.
+2. The UI sees `?scan=` and shows a customer page with a "Start machine" button; clicking it calls `POST /machines/{id}/start` (nothing is sent just by opening the page).
 3. `start` is one atomic `UPDATE ... WHERE status='available'`: `available` -> `in_use`, `in_use_until = now + CYCLE_SECONDS`. Busy or `out_of_service` machines give 409.
 4. `releaseLoop` (goroutine in `main.go`, every 1 s) sets `in_use` machines with `in_use_until <= now` back to `available`. State is in the DB, so restarts just catch up. A manual `PATCH /status` clears `in_use_until`, so a machine an operator sets to `in_use` is never auto-released.
 5. The admin table polls every 2 s to show scans and releases.
-- No auth in v1: anyone who knows a machine id can start it. A per-machine token in the QR URL is the fix if needed.
+- Starting a machine is public (customers have no account): anyone who knows a machine id can start it. A per-machine token in the QR URL is the fix if needed.
 - Phones cannot reach `localhost`: set `PUBLIC_URL` to the PC's LAN address (`PUBLIC_URL=http://192.168.x.x:5173 docker compose up -d api`) and use the same Wi-Fi.
+
+### Google login flow
+1. The UI (`Login` in `App.jsx`) shows Google's "Sign in with Google" button (Google Identity Services script in `index.html`, client ID from `VITE_GOOGLE_CLIENT_ID`). Google gives the browser an ID token (JWT).
+2. The UI sends it to `POST /auth/google`. The API (`handler/auth.go`) asks Google's `tokeninfo` endpoint to validate signature and expiry, then checks `aud == GOOGLE_CLIENT_ID` and `email_verified`.
+3. The API upserts the user by email, creates a `sessions` row (random 32-byte token, 7 days) and returns `{token, user}`.
+4. The UI keeps it in `localStorage` (`washer_session`) and sends `Authorization: Bearer <token>`. `requireLogin` wraps protected routes and looks the token up in `sessions`. On a 401 the UI clears the session and shows the login again.
+- Any Google account can sign in (no allowlist yet). Session tokens are stored as-is (not hashed). `tokeninfo` costs one HTTP call per login; fine at this scale.
+- Config: `GOOGLE_CLIENT_ID` (set in `.env` next to `docker-compose.yml`; compose passes it to the API and, as `VITE_GOOGLE_CLIENT_ID`, to the UI).
 
 ## Key implementation notes
 - `routes.go` builds one `*http.ServeMux`, wrapped by middleware: request logging, panic recovery, `http.MaxBytesReader` (1 MB), and `Content-Type: application/json`.
@@ -125,5 +148,5 @@ curl 'localhost:8080/laundromats/1/machines?status=in_use'
 5. `make down` (or `make reset` to wipe data).
 
 ## Open assumptions (change if wrong)
-- No auth in v1; the single status field is the whole "status" concept (no history).
+- Auth is Google SSO only (any Google account); the single status field is the whole "status" concept (no history).
 - Delete of laundromats and machines, and update of laundromats, are out of scope for v1. Machines can be edited (name/type/capacity) via `PUT /machines/{id}`.

@@ -20,25 +20,30 @@ type Handler struct {
 	s         *repository.DB
 	publicURL string        // base URL put in QR codes
 	cycle     time.Duration // how long a scan keeps a machine in_use
+
+	googleClientID string // accepted audience of Google ID tokens
 }
 
 // New returns the fully wired http.Handler (routes + middleware).
-func New(s *repository.DB, publicURL string, cycle time.Duration) http.Handler {
-	h := &Handler{s: s, publicURL: strings.TrimRight(publicURL, "/"), cycle: cycle}
+func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID string) http.Handler {
+	h := &Handler{s: s, publicURL: strings.TrimRight(publicURL, "/"), cycle: cycle, googleClientID: googleClientID}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /openapi.yaml", docs.Spec)
 	mux.HandleFunc("GET /docs", docs.UI)
-	mux.HandleFunc("POST /laundromats", h.createLaundromat)
-	mux.HandleFunc("GET /laundromats", h.listLaundromats)
-	mux.HandleFunc("GET /laundromats/{id}", h.getLaundromat)
-	mux.HandleFunc("POST /laundromats/{id}/machines", h.createMachine)
-	mux.HandleFunc("GET /laundromats/{id}/machines", h.listMachines)
-	mux.HandleFunc("GET /machines/{id}", h.getMachine)
-	mux.HandleFunc("PUT /machines/{id}", h.updateMachine)
-	mux.HandleFunc("PATCH /machines/{id}/status", h.updateStatus)
+	mux.HandleFunc("POST /auth/google", h.loginGoogle)
+	mux.HandleFunc("POST /auth/logout", h.requireLogin(h.logout))
+	mux.HandleFunc("POST /laundromats", h.requireLogin(h.createLaundromat))
+	mux.HandleFunc("GET /laundromats", h.requireLogin(h.listLaundromats))
+	mux.HandleFunc("GET /laundromats/{id}", h.requireLogin(h.getLaundromat))
+	mux.HandleFunc("POST /laundromats/{id}/machines", h.requireLogin(h.createMachine))
+	mux.HandleFunc("GET /laundromats/{id}/machines", h.requireLogin(h.listMachines))
+	mux.HandleFunc("GET /machines/{id}", h.requireLogin(h.getMachine))
+	mux.HandleFunc("PUT /machines/{id}", h.requireLogin(h.updateMachine))
+	mux.HandleFunc("PATCH /machines/{id}/status", h.requireLogin(h.updateStatus))
+	// Public on purpose: customers scan the QR code without an account.
 	mux.HandleFunc("POST /machines/{id}/start", h.startMachine)
-	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR)
+	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR) // opened as a plain link, so it cannot send a token
 	return cors(recoverer(logger(mux)))
 }
 
@@ -283,12 +288,12 @@ func (s *statusWriter) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHe
 
 // cors lets the UI (another origin, e.g. :5173) call this API from the browser.
 // Browsers send an OPTIONS "preflight" before PUT/PATCH/JSON POST; we answer it here.
-// "*" is fine in dev: there are no cookies or auth. Restrict it before going public.
+// "*" is fine in dev: auth uses a Bearer header, not cookies. Restrict it before going public.
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

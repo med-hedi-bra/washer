@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, API_URL } from './api.js'
+import { api, API_URL, clearSession, getSession, saveSession } from './api.js'
+
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID
 
 const STATUSES = ['available', 'in_use', 'out_of_service']
 
@@ -7,36 +9,88 @@ export default function App() {
   // A scanned QR code opens /?scan=<machine id>: show the customer page instead of the admin UI.
   const scanId = new URLSearchParams(window.location.search).get('scan')
   if (scanId) return <ScanPage machineId={scanId} />
-  return <Admin />
+  return <AdminGate />
 }
 
-// Customer page: starts the machine once, then shows the result.
-function ScanPage({ machineId }) {
-  const [result, setResult] = useState(null) // { machine } or { error }
-  const started = useRef(false) // avoid starting twice if the effect runs twice
+// Shows the Google login until we have a session, then the admin UI.
+function AdminGate() {
+  const [user, setUser] = useState(getSession()?.user)
+
+  function logout() {
+    api.logout().catch(() => {}) // best effort: the token also expires by itself
+    clearSession()
+    setUser(null)
+  }
+
+  if (!user) return <Login onLogin={setUser} />
+  return <Admin user={user} onLogout={logout} />
+}
+
+// Renders Google's "Sign in with Google" button and trades its ID token for our session.
+function Login({ onLogin }) {
+  const buttonRef = useRef(null)
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    if (started.current) return
-    started.current = true
-    api.startMachine(machineId).then(
-      (machine) => setResult({ machine }),
-      (e) => setResult({ error: e.message }),
-    )
+    if (!window.google) {
+      setError('Could not load Google sign-in. Check your connection.')
+      return
+    }
+    window.google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: async ({ credential }) => {
+        try {
+          const session = await api.loginWithGoogle(credential)
+          saveSession(session)
+          onLogin(session.user)
+        } catch (e) {
+          setError(e.message)
+        }
+      },
+    })
+    window.google.accounts.id.renderButton(buttonRef.current, { theme: 'outline', size: 'large' })
   }, [])
 
   return (
     <div className="app scan">
       <h1>Washer</h1>
-      {!result && <p>Starting machine...</p>}
-      {result?.machine && (
+      <p>Sign in to manage laundromats.</p>
+      {!GOOGLE_CLIENT_ID && <p className="error">VITE_GOOGLE_CLIENT_ID is not set.</p>}
+      <div ref={buttonRef} style={{ display: 'inline-block' }} />
+      {error && <p className="error">{error}</p>}
+    </div>
+  )
+}
+
+// Customer page: the customer taps the button to start the machine.
+function ScanPage({ machineId }) {
+  const [result, setResult] = useState(null) // { machine } or { error }
+  const [starting, setStarting] = useState(false)
+
+  async function start() {
+    setStarting(true)
+    try {
+      setResult({ machine: await api.startMachine(machineId) })
+    } catch (e) {
+      setResult({ error: e.message })
+      setStarting(false) // allow retry after an error
+    }
+  }
+
+  return (
+    <div className="app scan">
+      <h1>Washer</h1>
+      {result?.machine ? (
         <p className="ok">Machine <strong>{result.machine.name}</strong> started. It frees itself in a few seconds.</p>
+      ) : (
+        <button onClick={start} disabled={starting}>{starting ? 'Starting...' : 'Start machine'}</button>
       )}
       {result?.error && <p className="error">{result.error}</p>}
     </div>
   )
 }
 
-function Admin() {
+function Admin({ user, onLogout }) {
   const [laundromats, setLaundromats] = useState([])
   const [selected, setSelected] = useState(null) // selected laundromat id
   const [error, setError] = useState('')
@@ -71,6 +125,8 @@ function Admin() {
       <header>
         <h1>Washer</h1>
         <span>laundromat machines</span>
+        <span className="user">{user.name || user.email}</span>
+        <button className="secondary" onClick={onLogout}>Log out</button>
       </header>
 
       {error && (

@@ -86,3 +86,18 @@ func (m *NewMachine) Validate() string {
 	}
 	return ""
 }
+
+// User is someone who signed in with Google (created on first login).
+type User struct {
+	ID        int64     `json:"id" gorm:"primaryKey"`
+	Email     string    `json:"email" gorm:"not null;uniqueIndex"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Session is a login: the random Token is what the UI sends as "Authorization: Bearer <token>".
+type Session struct {
+	Token     string    `gorm:"primaryKey"`
+	UserID    int64     `gorm:"not null"`
+	ExpiresAt time.Time `gorm:"not null"`
+}

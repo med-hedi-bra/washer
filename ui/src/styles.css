@@ -3,6 +3,7 @@ body { margin: 0; font-family: system-ui, sans-serif; background: #f4f6f8; color
 .app { max-width: 1000px; margin: 0 auto; padding: 16px; }
 header { display: flex; align-items: baseline; gap: 12px; }
 header span { color: #7b8794; }
+header .user { margin-left: auto; }
 .layout { display: grid; grid-template-columns: 300px 1fr; gap: 20px; align-items: start; }
 aside, main { background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px #0001; }
 h1, h2, h3 { margin: 0 0 10px; }
