@@ -402,6 +402,9 @@ const PAGES = [
   { id: 'settings', label: 'Settings', icon: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4' },
 ]
 
+// Not in PAGES: it covers all the laundromats, not the selected one.
+const STATS_PAGE = { id: 'stats', label: 'Stats', icon: 'M5 20V10M12 20V4M19 20v-7' }
+
 function Icon({ path }) {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -476,7 +479,7 @@ function Admin({ user, onLogout, theme, onToggleTheme }) {
         </div>
 
         <nav className="nav">
-          {PAGES.map((p) => (
+          {[...PAGES, STATS_PAGE].map((p) => (
             <button
               key={p.id}
               className={p.id === page ? 'active' : ''}
@@ -513,7 +516,8 @@ function Admin({ user, onLogout, theme, onToggleTheme }) {
             <button className="btn" onClick={() => setAdding(true)}>+ New laundromat</button>
           </div>
         )}
-        {current && (
+        {current && page === 'stats' && <Stats run={run} />}
+        {current && page !== 'stats' && (
           <Workspace
             key={current.id}
             laundromat={current}
@@ -819,6 +823,151 @@ function HourlyChart({ usages }) {
         {[0, 6, 12, 18, 23].map((i) => <span key={i}>{hours[i].label}</span>)}
       </div>
       {truncated && <p className="hint">Only the 100 latest cycles are plotted.</p>}
+    </>
+  )
+}
+
+const PERIODS = [7, 30, 90] // days
+
+// What the daily chart can show.
+const METRICS = {
+  cycles: { label: 'Cycles', key: 'cycles', format: (n) => String(n) },
+  revenue: { label: 'Revenue', key: 'revenue_cents', format: formatPrice },
+}
+
+// "2026-12-23" -> "23 Dec"
+const formatDay = (date) => new Date(`${date}T00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+
+// Figures over all the user's laundromats. Definitions: docs/STATS.md.
+function Stats({ run }) {
+  const [days, setDays] = useState(7)
+  const [metric, setMetric] = useState('cycles') // a key of METRICS
+  const [stats, setStats] = useState(null) // null while loading
+
+  useEffect(() => {
+    let stale = false // an answer for a period no longer selected is ignored
+    const load = async () => {
+      const s = await api.stats(days)
+      if (!stale) setStats(s)
+    }
+    run(load)
+    const timer = setInterval(() => load().catch(() => {}), 10000)
+    return () => {
+      stale = true
+      clearInterval(timer)
+    }
+  }, [days])
+
+  if (!stats) return <p className="empty">Loading...</p>
+
+  const { machines } = stats
+  const total = machines.available + machines.in_use + machines.out_of_service
+  const perDay = (stats.cycles / stats.days).toLocaleString(undefined, { maximumFractionDigits: 1 })
+
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <h1>{STATS_PAGE.label}</h1>
+          <p className="muted">Last {stats.days} days, today included</p>
+        </div>
+        <div className="segmented" role="group" aria-label="Period">
+          {PERIODS.map((p) => (
+            <button key={p} className={p === days ? 'active' : ''} aria-pressed={p === days} onClick={() => setDays(p)}>
+              {p} days
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <div className="stats">
+        <StatCard label="Revenue" value={formatPrice(stats.revenue_cents)} detail="Estimated from cycle prices" />
+        <StatCard label="Cycles" value={stats.cycles} detail={`${perDay} per day on average`} />
+        <StatCard label="Machines in use now" value={machines.in_use} detail={`Out of ${total} machines`} />
+        <StatCard
+          label="Out of service now"
+          tone={machines.out_of_service ? 'out_of_service' : 'available'}
+          value={machines.out_of_service}
+          detail={machines.out_of_service ? 'Needs your attention' : 'All machines working'}
+        />
+      </div>
+
+      <section className="card panel">
+        <div className="panel-head">
+          <h2>{METRICS[metric].label} per day</h2>
+          <div className="segmented" role="group" aria-label="Metric">
+            {Object.entries(METRICS).map(([key, m]) => (
+              <button key={key} className={key === metric ? 'active' : ''} aria-pressed={key === metric} onClick={() => setMetric(key)}>
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <DailyChart daily={stats.daily} metric={METRICS[metric]} />
+      </section>
+
+      <div className="card">
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Laundromat</th><th>Cycles</th><th>Revenue</th><th>In use now</th><th>Out of service</th></tr>
+            </thead>
+            <tbody>
+              {stats.laundromats.map((l) => (
+                <tr key={l.id}>
+                  <td><strong>{l.name}</strong></td>
+                  <td>{l.cycles}</td>
+                  <td>{formatPrice(l.revenue_cents)}</td>
+                  <td>{l.in_use} / {l.machines}</td>
+                  <td>{l.out_of_service}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  )
+}
+
+// One bar per day, like HourlyChart, plus the same values as a table.
+function DailyChart({ daily, metric }) {
+  const max = Math.max(1, ...daily.map((d) => d[metric.key]))
+
+  return (
+    <>
+      <div className="chart">
+        <div className="chart-scale"><span>{metric.format(max)}</span><span>0</span></div>
+        <div className="chart-bars">
+          {daily.map((d) => {
+            const text = `${formatDay(d.date)} · ${metric.format(d[metric.key])}`
+            return (
+              <div key={d.date} className="chart-column" tabIndex="0" aria-label={text}>
+                <div className="chart-bar" style={{ height: `${(d[metric.key] / max) * 100}%` }} />
+                <span className="chart-tooltip">{text}</span>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      <div className="chart-axis">
+        <span>{formatDay(daily[0].date)}</span>
+        <span>{formatDay(daily[daily.length - 1].date)}</span>
+      </div>
+
+      <details>
+        <summary>Show as table</summary>
+        <div className="table-wrap chart-table">
+          <table>
+            <thead><tr><th>Day</th><th>{metric.label}</th></tr></thead>
+            <tbody>
+              {daily.map((d) => (
+                <tr key={d.date}><td>{formatDay(d.date)}</td><td>{metric.format(d[metric.key])}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </>
   )
 }

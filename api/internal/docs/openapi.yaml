@@ -8,6 +8,7 @@ servers:
 tags:
   - name: laundromats
   - name: machines
+  - name: stats
   - name: auth
   - name: system
 paths:
@@ -148,6 +149,53 @@ paths:
                 properties:
                   status: { type: string, example: ok }
         "503": { $ref: "#/components/responses/Error" }
+  /stats:
+    get:
+      tags: [stats]
+      summary: Dashboard figures over the user's laundromats
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: days, in: query, description: "Calendar days, today included", schema: { type: integer, minimum: 1, maximum: 90, default: 7 } }
+        - { name: tz, in: query, description: IANA time zone used to cut days, schema: { type: string, default: UTC, example: Europe/Paris } }
+      responses:
+        "200":
+          description: Figures (definitions in docs/STATS.md)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  days: { type: integer }
+                  cycles: { type: integer }
+                  revenue_cents: { type: integer }
+                  machines:
+                    type: object
+                    properties:
+                      available: { type: integer }
+                      in_use: { type: integer }
+                      out_of_service: { type: integer }
+                  daily:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date: { type: string, format: date }
+                        cycles: { type: integer }
+                        revenue_cents: { type: integer }
+                  laundromats:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        machines: { type: integer }
+                        in_use: { type: integer }
+                        out_of_service: { type: integer }
+                        cycles: { type: integer }
+                        revenue_cents: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /laundromats:
     get:
       tags: [laundromats]
@@ -156,7 +204,7 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Error" }
         "200":
-          description: All laundromats
+          description: Stats
           content:
             application/json:
               schema:

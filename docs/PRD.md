@@ -44,6 +44,7 @@ Admins sign in with Google or with an email and password to manage laundromats a
 | F19 | Reset a forgotten password through an emailed link (1 hour, single use) |
 | F20 | Dashboard organised as Overview (key figures, cycles per hour, recent activity, live machine status), Machines (search and filter), History and Settings pages, usable on a phone |
 | F21 | Print a machine's QR code as a label |
+| F22 | Dashboard over all the user's laundromats: cycles, estimated revenue, machine status, per day and per laundromat (definitions in `STATS.md`) |
 
 ## Non-functional
 - Go stdlib `net/http` only for routing (no gorilla/mux/chi).

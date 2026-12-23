@@ -40,6 +40,7 @@ func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID
 	mux.HandleFunc("POST /auth/forgot-password", h.forgotPassword)
 	mux.HandleFunc("POST /auth/reset-password", h.resetPassword)
 	mux.HandleFunc("POST /auth/logout", h.requireLogin(h.logout))
+	mux.HandleFunc("GET /stats", h.requireLogin(h.stats))
 	mux.HandleFunc("POST /laundromats", h.requireLogin(h.createLaundromat))
 	mux.HandleFunc("GET /laundromats", h.requireLogin(h.listLaundromats))
 	mux.HandleFunc("GET /laundromats/{id}", h.requireLogin(h.getLaundromat))

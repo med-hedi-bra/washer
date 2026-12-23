@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the Docker image has no time zone database; /stats needs it
 
 	"washer-api/internal/config"
 	"washer-api/internal/handler"

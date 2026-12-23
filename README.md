@@ -41,6 +41,7 @@ All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-passwo
     POST   /auth/forgot-password             {email}  emails a reset link
     POST   /auth/reset-password              {token,password}
     POST   /auth/logout
+    GET    /stats?days=7&tz=Europe/Paris     dashboard figures
     POST   /laundromats                      {name,address,city,cycle_seconds?,price_cents?}
     GET    /laundromats | /laundromats/{id}
     PUT    /laundromats/{id}                 {name,address,city,cycle_seconds,price_cents}
@@ -57,4 +58,4 @@ All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-passwo
     GET    /healthz
     GET    /docs          Swagger UI (spec at /openapi.yaml)
 
-Design: `docs/PRD.md`, `docs/EDD.md`. Note: automated tests are not written yet (TODO, see EDD).
+Design: `docs/PRD.md`, `docs/EDD.md`. Dashboard metrics: `docs/STATS.md`. Note: automated tests are not written yet (TODO, see EDD).

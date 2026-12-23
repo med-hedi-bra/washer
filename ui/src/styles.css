@@ -179,6 +179,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .chart-column:nth-last-child(-n+3) .chart-tooltip { right: 0; }
 .chart-axis { display: flex; justify-content: space-between; margin: -8px 0 0 20px; font-size: .75rem; color: var(--muted); }
 
+summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+.chart-table { max-height: 240px; overflow-y: auto; margin-top: 8px; }
+
 /* ---- activity and live status ---- */
 .activity { list-style: none; margin: 0; padding: 0; }
 .activity li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: .9rem; border-bottom: 1px solid var(--border); }

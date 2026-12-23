@@ -8,7 +8,7 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 
 ## Layout
 - `api/`: Go backend (module `washer-api`). `ui/`: React + Vite frontend (plain JS, no router/state library): `src/api.js` (fetch wrapper), `src/App.jsx` (all components), `src/styles.css`.
-- `docs/PRD.md` (what), `docs/EDD.md` (how). Keep them in sync when behavior changes.
+- `docs/PRD.md` (what), `docs/EDD.md` (how), `docs/STATS.md` (dashboard metrics). Keep them in sync when behavior changes.
 - `api/cmd/api/main.go`: wiring (config, DB open with retry, server, graceful shutdown).
 - `api/internal/model`: structs, GORM tags, validation. No HTTP or DB calls.
 - `api/internal/repository`: GORM queries (`repository.DB`). Maps DB errors to `ErrNotFound` / `ErrDuplicate`. No HTTP.

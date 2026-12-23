@@ -104,6 +104,7 @@ AutoMigrate only adds tables/columns/indexes; it never drops or alters existing 
 | `POST /auth/forgot-password` | `{email}` | 204 (also for unknown emails) | 400 |
 | `POST /auth/reset-password` | `{token,password}` | 204 | 400, 422 bad/expired link or password |
 | `POST /auth/logout` (login) | | 204 | 401 |
+| `GET /stats?days=&tz=` (login) | | 200 dashboard figures (see `STATS.md`) | 422 |
 | `POST /laundromats` (login) | `{name,address,city,cycle_seconds?,price_cents?}` (`cycle_seconds` defaults to `CYCLE_SECONDS`) | 201 laundromat | 400, 422 |
 | `GET /laundromats` (login) | | 200 `[laundromat]` | |
 | `GET /laundromats/{id}` (login) | | 200 laundromat | 404 |

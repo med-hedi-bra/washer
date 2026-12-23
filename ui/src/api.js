@@ -39,6 +39,9 @@ export const api = {
   resetPassword: (token, password) =>
     request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) }),
   logout: () => request('/auth/logout', { method: 'POST' }),
+  // Days are cut at midnight in the browser's time zone.
+  stats: (days) =>
+    request(`/stats?days=${days}&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
   listLaundromats: () => request('/laundromats'),
   createLaundromat: (body) =>
     request('/laundromats', { method: 'POST', body: JSON.stringify(body) }),
