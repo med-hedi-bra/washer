@@ -239,55 +239,62 @@ function ScanPage({ machineId }) {
   )
 }
 
+const PAGES = [
+  { id: 'overview', label: 'Overview', icon: 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z' },
+  { id: 'machines', label: 'Machines', icon: 'M5 3h14v18H5zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 6h.01M11 6h.01' },
+  { id: 'history', label: 'History', icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2' },
+  { id: 'settings', label: 'Settings', icon: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4' },
+]
+
+function Icon({ path }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  )
+}
+
+// The signed-in app: sidebar (laundromat switcher, navigation, account) and the current page.
 function Admin({ user, onLogout, theme, onToggleTheme }) {
   const [laundromats, setLaundromats] = useState(null) // null while loading
   const [selected, setSelected] = useState(null) // selected laundromat id
+  const [page, setPage] = useState('overview') // an id of PAGES
   const [adding, setAdding] = useState(false) // "New laundromat" dialog open
-  const [editing, setEditing] = useState(false) // "Edit laundromat" dialog open (for the selected one)
-  const [deleting, setDeleting] = useState(false) // delete confirmation open
-  const [error, setError] = useState('')
+  const [toast, setToast] = useState(null) // { type: 'success' | 'error', text }
 
   async function loadLaundromats() {
+    const list = await api.listLaundromats()
+    setLaundromats(list)
+    // Keep the selection if it still exists, else open the first one (at start, or after a delete).
+    setSelected((id) => (list.some((l) => l.id === id) ? id : list[0]?.id ?? null))
+  }
+
+  // Run an API action, then refresh with `after`, and tell the user how it went.
+  async function run(action, after, success) {
+    setToast(null)
     try {
-      const list = await api.listLaundromats()
-      setLaundromats(list)
-      setSelected((id) => id ?? list[0]?.id ?? null) // open the first one by default
+      await action()
+      await after?.()
+      if (success) setToast({ type: 'success', text: success })
     } catch (e) {
-      setError(e.message)
+      setToast({ type: 'error', text: e.message })
     }
   }
 
   useEffect(() => {
-    loadLaundromats()
+    run(loadLaundromats)
   }, [])
 
-  // Run an API action, show any error, then refresh with `after`.
-  async function run(action, after) {
-    setError('')
-    try {
-      await action()
-      await after?.()
-    } catch (e) {
-      setError(e.message)
-    }
-  }
+  // Success messages leave by themselves; errors stay until clicked.
+  useEffect(() => {
+    if (toast?.type !== 'success') return
+    const timer = setTimeout(() => setToast(null), 3000)
+    return () => clearTimeout(timer)
+  }, [toast])
 
   function createLaundromat(body) {
     setAdding(false)
-    run(async () => setSelected((await api.createLaundromat(body)).id), loadLaundromats)
-  }
-
-  function updateLaundromat(body) {
-    setEditing(false)
-    run(() => api.updateLaundromat(selected, body), loadLaundromats)
-  }
-
-  function deleteLaundromat() {
-    setDeleting(false)
-    run(async () => {
-      await api.deleteLaundromat(selected)
-      setSelected(null) // loadLaundromats then opens the first one left, if any
-    }, loadLaundromats)
+    run(async () => setSelected((await api.createLaundromat(body)).id), loadLaundromats, 'Laundromat created')
   }
 
   const current = laundromats?.find((l) => l.id === selected)
@@ -295,85 +302,82 @@ function Admin({ user, onLogout, theme, onToggleTheme }) {
 
   return (
     <div className="shell">
-      <header className="topbar">
+      <aside className="sidebar">
         <div className="brand"><Logo /> <span>Washer</span></div>
-        <div className="user">
-          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
-          <span className="avatar">{userName[0].toUpperCase()}</span>
-          <span className="user-name">{userName}</span>
-          <button className="btn ghost" onClick={onLogout}>Log out</button>
-        </div>
-      </header>
 
-      {error && (
-        <div className="toast" role="alert" onClick={() => setError('')}>
-          {error}
-          <small>click to dismiss</small>
+        <div className="switcher">
+          {current && (
+            <label className="field">
+              <span>Laundromat</span>
+              <select value={selected} onChange={(e) => setSelected(Number(e.target.value))}>
+                {laundromats.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button className="btn secondary small" onClick={() => setAdding(true)}>+ New laundromat</button>
+        </div>
+
+        <nav className="nav">
+          {PAGES.map((p) => (
+            <button
+              key={p.id}
+              className={p.id === page ? 'active' : ''}
+              aria-current={p.id === page ? 'page' : undefined}
+              onClick={() => setPage(p.id)}
+            >
+              <Icon path={p.icon} /> {p.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="account">
+          <span className="avatar">{userName[0].toUpperCase()}</span>
+          <span className="account-name" title={user.email}>{userName}</span>
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          <button className="btn ghost icon" onClick={onLogout} aria-label="Log out" title="Log out">
+            <Icon path="M9 4H5v16h4M15 8l4 4-4 4M19 12H9" />
+          </button>
+        </div>
+      </aside>
+
+      <main className="main">
+        {laundromats === null && <p className="empty">Loading...</p>}
+        {laundromats?.length === 0 && (
+          <div className="card empty-state onboarding">
+            <Logo size={48} />
+            <h2>Welcome to Washer</h2>
+            <p className="muted">Three steps to get your first laundromat online.</p>
+            <ol>
+              <li>Create a laundromat and set its cycle length and price.</li>
+              <li>Add its washers and dryers.</li>
+              <li>Print each machine's QR code and stick it on the machine.</li>
+            </ol>
+            <button className="btn" onClick={() => setAdding(true)}>+ New laundromat</button>
+          </div>
+        )}
+        {current && (
+          <Workspace
+            key={current.id}
+            laundromat={current}
+            page={page}
+            onNavigate={setPage}
+            run={run}
+            reloadLaundromats={loadLaundromats}
+          />
+        )}
+      </main>
+
+      {toast && (
+        <div className={`toast ${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'} onClick={() => setToast(null)}>
+          {toast.text}
         </div>
       )}
-
-      <div className="content">
-        <aside className="sidebar">
-          <div className="side-head">
-            <h2>Laundromats</h2>
-            <button className="btn small" onClick={() => setAdding(true)}>+ New</button>
-          </div>
-          {laundromats === null && <p className="muted">Loading...</p>}
-          <ul className="list">
-            {laundromats?.map((l) => (
-              <li key={l.id} className={l.id === selected ? 'active' : ''} onClick={() => setSelected(l.id)}>
-                <span className="initial">{l.name[0].toUpperCase()}</span>
-                <span className="list-text">
-                  <strong>{l.name}</strong>
-                  <small>{l.address}, {l.city}</small>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </aside>
-
-        <main className="main">
-          {current && (
-            <Machines
-              key={current.id}
-              laundromat={current}
-              run={run}
-              onEdit={() => setEditing(true)}
-              onDelete={() => setDeleting(true)}
-            />
-          )}
-          {laundromats?.length === 0 && (
-            <div className="card empty-state">
-              <h2>Create your first laundromat</h2>
-              <p className="muted">Add a laundromat, then add its washers and dryers.</p>
-              <button className="btn" onClick={() => setAdding(true)}>+ New laundromat</button>
-            </div>
-          )}
-        </main>
-      </div>
 
       {adding && (
         <Modal title="New laundromat" onClose={() => setAdding(false)}>
           <LaundromatForm submitLabel="Create laundromat" onSubmit={createLaundromat} />
-        </Modal>
-      )}
-
-      {editing && current && (
-        <Modal title="Edit laundromat" onClose={() => setEditing(false)}>
-          <LaundromatForm initial={current} submitLabel="Save changes" onSubmit={updateLaundromat} />
-        </Modal>
-      )}
-
-      {deleting && current && (
-        <Modal title="Delete laundromat" onClose={() => setDeleting(false)}>
-          <p>
-            Delete <strong>{current.name}</strong>? Its machines and usage history are deleted too.
-            This cannot be undone.
-          </p>
-          <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setDeleting(false)}>Cancel</button>
-            <button className="btn danger" onClick={deleteLaundromat}>Delete</button>
-          </div>
         </Modal>
       )}
     </div>
@@ -454,138 +458,56 @@ function LaundromatForm({ initial, submitLabel, onSubmit }) {
   )
 }
 
-function Machines({ laundromat, run, onEdit, onDelete }) {
-  const [tab, setTab] = useState('machines') // 'machines' or 'history'
+// Everything about the selected laundromat: loads its machines and history, and shows the current page.
+function Workspace({ laundromat, page, onNavigate, run, reloadLaundromats }) {
   const [machines, setMachines] = useState(null) // null while loading
-  const [filter, setFilter] = useState('') // '' = all statuses
-  const [editingId, setEditingId] = useState(null) // machine being edited
+  const [history, setHistory] = useState(null) // null while loading
   const [adding, setAdding] = useState(false) // "Add machine" dialog open
   const [qrMachine, setQrMachine] = useState(null) // machine whose QR code is shown
 
-  const load = async () => setMachines(await api.listMachines(laundromat.id))
+  const loadMachines = async () => setMachines(await api.listMachines(laundromat.id))
+  const loadHistory = async () => setHistory(await api.listUsages(laundromat.id))
 
   useEffect(() => {
-    run(load)
-    const timer = setInterval(() => load().catch(() => {}), 2000) // pick up scans and auto-releases (quiet: keeps any error banner)
-    return () => clearInterval(timer)
+    run(() => Promise.all([loadMachines(), loadHistory()]))
+    // Pick up scans and auto-releases (quiet: a failed poll keeps what is on screen).
+    const machineTimer = setInterval(() => loadMachines().catch(() => {}), 2000)
+    const historyTimer = setInterval(() => loadHistory().catch(() => {}), 5000)
+    return () => {
+      clearInterval(machineTimer)
+      clearInterval(historyTimer)
+    }
   }, [])
 
-  const all = machines ?? []
-  const visible = filter ? all.filter((m) => m.status === filter) : all
-  const count = (status) => all.filter((m) => m.status === status).length
-
-  const filters = [
-    { status: '', label: 'All machines', n: all.length },
-    ...STATUSES.map((s) => ({ status: s, label: STATUS_LABELS[s], n: count(s) })),
-  ]
+  const title = PAGES.find((p) => p.id === page).label
 
   return (
     <>
-      <div className="page-head">
+      <header className="page-head">
         <div>
-          <h1>{laundromat.name}</h1>
-          <p className="muted">{laundromat.address}, {laundromat.city}</p>
-          <p className="chips">
-            <span className="chip">Cycle: {formatDuration(laundromat.cycle_seconds)}</span>
-            <span className="chip">Price: {formatPrice(laundromat.price_cents)}</span>
-          </p>
+          <h1>{title}</h1>
+          <p className="muted">{laundromat.name} · {laundromat.address}, {laundromat.city}</p>
         </div>
-        <div className="head-actions">
-          <button className="btn secondary" onClick={onEdit}>Edit</button>
-          <button className="btn secondary danger-text" onClick={onDelete}>Delete</button>
-          {tab === 'machines' && <button className="btn" onClick={() => setAdding(true)}>+ Add machine</button>}
-        </div>
-      </div>
+        {(page === 'overview' || page === 'machines') && (
+          <button className="btn" onClick={() => setAdding(true)}>+ Add machine</button>
+        )}
+      </header>
 
-      <div className="tabs">
-        <button className={`tab ${tab === 'machines' ? 'active' : ''}`} onClick={() => setTab('machines')}>Machines</button>
-        <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>History</button>
-      </div>
-
-      {tab === 'history' && <History laundromat={laundromat} run={run} />}
-
-      {tab === 'machines' && (
-        <>
-          <div className="stats">
-            {filters.map((f) => (
-              <button
-                key={f.status}
-                className={`stat ${f.status || 'all'} ${f.status === filter ? 'selected' : ''}`}
-                aria-pressed={f.status === filter}
-                onClick={() => setFilter(f.status)}
-              >
-                <span className="stat-number">{f.n}</span>
-                <span className="stat-label">{f.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="card">
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Name</th><th>Type</th><th>Capacity</th><th>Status</th><th>Updated</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {visible.map((m) =>
-                    m.id === editingId ? (
-                      <EditRow
-                        key={m.id}
-                        machine={m}
-                        onCancel={() => setEditingId(null)}
-                        onSave={(body) =>
-                          run(async () => {
-                            await api.updateMachine(m.id, body)
-                            setEditingId(null)
-                          }, load)
-                        }
-                      />
-                    ) : (
-                      <tr key={m.id}>
-                        <td><strong>{m.name}</strong></td>
-                        <td className="capitalize">{m.type}</td>
-                        <td>{m.capacity_kg ? `${m.capacity_kg} kg` : '-'}</td>
-                        <td>
-                          <select
-                            className={`status-select ${m.status}`}
-                            value={m.status}
-                            onChange={(e) => run(() => api.setStatus(m.id, e.target.value), load)}
-                          >
-                            {STATUSES.map((s) => (
-                              <option key={s} value={s}>{STATUS_LABELS[s]}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="muted">{new Date(m.status_updated_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</td>
-                        <td className="actions">
-                          <button className="btn secondary small" onClick={() => setQrMachine(m)}>QR</button>
-                          <button className="btn secondary small" onClick={() => setEditingId(m.id)}>Edit</button>
-                        </td>
-                      </tr>
-                    )
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {machines === null && <p className="empty">Loading...</p>}
-            {machines && all.length === 0 && (
-              <div className="empty-state">
-                <h3>No machines yet</h3>
-                <p className="muted">Add your first washer or dryer to start tracking it.</p>
-                <button className="btn" onClick={() => setAdding(true)}>+ Add machine</button>
-              </div>
-            )}
-            {all.length > 0 && visible.length === 0 && <p className="empty">No machines with this status.</p>}
-          </div>
-        </>
+      {page === 'overview' && (
+        <Overview machines={machines} history={history} onNavigate={onNavigate} onAdd={() => setAdding(true)} />
       )}
+      {page === 'machines' && (
+        <Machines machines={machines} run={run} reload={loadMachines} onAdd={() => setAdding(true)} onShowQr={setQrMachine} />
+      )}
+      {page === 'history' && <History history={history} />}
+      {page === 'settings' && <Settings laundromat={laundromat} run={run} reloadLaundromats={reloadLaundromats} />}
 
       {adding && (
         <Modal title="Add machine" onClose={() => setAdding(false)}>
           <MachineForm
             onCreate={(body) => {
               setAdding(false)
-              run(() => api.createMachine(laundromat.id, body), load)
+              run(() => api.createMachine(laundromat.id, body), loadMachines, `Machine ${body.name} added`)
             }}
           />
         </Modal>
@@ -593,9 +515,14 @@ function Machines({ laundromat, run, onEdit, onDelete }) {
 
       {qrMachine && (
         <Modal title={`QR code: ${qrMachine.name}`} onClose={() => setQrMachine(null)}>
-          <div className="qr-box">
+          <div className="qr-label">
+            <strong>{qrMachine.name}</strong>
             <img src={`${API_URL}/machines/${qrMachine.id}/qr.png`} alt={`QR code of ${qrMachine.name}`} width="256" height="256" />
-            <p className="muted">Stick it on the machine. Customers scan it to start a cycle.</p>
+            <span>Scan to start · {laundromat.name}</span>
+          </div>
+          <p className="muted qr-help">Stick it on the machine. Customers scan it to start a cycle.</p>
+          <div className="modal-actions">
+            <button className="btn" onClick={() => window.print()}>Print label</button>
           </div>
         </Modal>
       )}
@@ -603,58 +530,302 @@ function Machines({ laundromat, run, onEdit, onDelete }) {
   )
 }
 
-// Usage history: every cycle started by a QR scan, newest first.
-function History({ laundromat, run }) {
-  const [history, setHistory] = useState(null) // null while loading
+function StatCard({ label, value, detail, tone, children }) {
+  return (
+    <div className="card stat">
+      <span className="stat-label">{tone && <span className={`dot ${tone}`} />}{label}</span>
+      <span className="stat-number">{value}</span>
+      {children}
+      <span className="stat-detail">{detail}</span>
+    </div>
+  )
+}
 
-  const load = async () => setHistory(await api.listUsages(laundromat.id))
+const formatDateTime = (date) => new Date(date).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
 
-  useEffect(() => {
-    run(load)
-    const timer = setInterval(() => load().catch(() => {}), 5000)
-    return () => clearInterval(timer)
-  }, [])
+// The dashboard home: key figures, activity of the day and the live state of every machine.
+function Overview({ machines, history, onNavigate, onAdd }) {
+  if (!machines || !history) return <p className="empty">Loading...</p>
+
+  if (machines.length === 0) {
+    return (
+      <div className="card empty-state">
+        <h3>No machines yet</h3>
+        <p className="muted">Add your first washer or dryer to start tracking it.</p>
+        <button className="btn" onClick={onAdd}>+ Add machine</button>
+      </div>
+    )
+  }
+
+  const count = (status) => machines.filter((m) => m.status === status).length
+  const inUse = count('in_use')
+  const outOfService = count('out_of_service')
+  const working = machines.length - outOfService
+  const occupancy = working ? Math.round((inUse / working) * 100) : 0
 
   return (
     <>
       <div className="stats">
-        <div className="stat all static">
-          <span className="stat-number">{history ? history.cycles_24h : '-'}</span>
-          <span className="stat-label">Cycles, last 24 h</span>
-        </div>
-        <div className="stat available static">
-          <span className="stat-number">{history ? formatPrice(history.revenue_24h_cents) : '-'}</span>
-          <span className="stat-label">Estimated revenue, last 24 h</span>
-        </div>
+        <StatCard label="Revenue, last 24 h" value={formatPrice(history.revenue_24h_cents)} detail="Estimated from cycle prices" />
+        <StatCard label="Cycles, last 24 h" value={history.cycles_24h} detail="Started by QR scan" />
+        <StatCard label="Occupancy now" value={`${occupancy}%`} detail={`${inUse} of ${working} working machines in use`}>
+          <div className="meter"><div style={{ width: `${occupancy}%` }} /></div>
+        </StatCard>
+        <StatCard
+          label="Out of service"
+          tone={outOfService ? 'out_of_service' : 'available'}
+          value={outOfService}
+          detail={outOfService ? 'Needs your attention' : 'All machines working'}
+        />
       </div>
 
-      <div className="card">
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Started</th><th>Machine</th><th>Duration</th><th>Price</th></tr>
-            </thead>
-            <tbody>
-              {history?.usages.map((u) => (
-                <tr key={u.id}>
-                  <td className="muted">{new Date(u.started_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</td>
-                  <td><strong>{u.machine_name}</strong></td>
-                  <td>{formatDuration(u.duration_seconds)}</td>
-                  <td>{formatPrice(u.price_cents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {history === null && <p className="empty">Loading...</p>}
-        {history?.usages.length === 0 && (
-          <div className="empty-state">
-            <h3>No cycles yet</h3>
-            <p className="muted">Each time a customer scans a machine's QR code and starts it, it shows up here.</p>
+      <div className="columns">
+        <section className="card panel">
+          <h2>Cycles per hour, last 24 h</h2>
+          <HourlyChart usages={history.usages} />
+        </section>
+
+        <section className="card panel">
+          <div className="panel-head">
+            <h2>Recent activity</h2>
+            <button className="link" onClick={() => onNavigate('history')}>View all</button>
           </div>
-        )}
+          {history.usages.length === 0 && <p className="muted">No cycles yet. Scans show up here.</p>}
+          <ul className="activity">
+            {history.usages.slice(0, 5).map((u) => (
+              <li key={u.id}>
+                <span><strong>{u.machine_name}</strong> started<small>{formatDateTime(u.started_at)}</small></span>
+                <span>{formatPrice(u.price_cents)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
+
+      <section className="card panel">
+        <div className="panel-head">
+          <h2>Live status</h2>
+          <button className="link" onClick={() => onNavigate('machines')}>Manage machines</button>
+        </div>
+        <div className="floor">
+          {machines.map((m) => <MachineTile key={m.id} machine={m} />)}
+        </div>
+      </section>
     </>
+  )
+}
+
+function MachineTile({ machine }) {
+  // in_use_until is only set for cycles started by a scan.
+  const left = machine.in_use_until ? Math.ceil((new Date(machine.in_use_until) - Date.now()) / 1000) : 0
+  return (
+    <div className={`tile ${machine.status}`}>
+      <strong>{machine.name}</strong>
+      <small><span className="capitalize">{machine.type}</span>{machine.capacity_kg ? ` · ${machine.capacity_kg} kg` : ''}</small>
+      <span className={`status-pill ${machine.status}`}>
+        {STATUS_LABELS[machine.status]}
+        {machine.status === 'in_use' && left > 0 && ` · ${formatClock(left)}`}
+      </span>
+    </div>
+  )
+}
+
+// One bar per clock hour, the current hour last. Built from the latest usages the API returns.
+function HourlyChart({ usages }) {
+  const HOUR = 3600 * 1000
+  const thisHour = new Date().setMinutes(0, 0, 0)
+  const hours = Array.from({ length: 24 }, (_, i) => {
+    const start = thisHour - (23 - i) * HOUR
+    const n = usages.filter((u) => {
+      const t = new Date(u.started_at).getTime()
+      return t >= start && t < start + HOUR
+    }).length
+    return { start, n, label: `${new Date(start).getHours()}h` }
+  })
+  const max = Math.max(4, ...hours.map((h) => h.n))
+  // The API returns at most 100 usages: say so when older cycles of the day are missing from the chart.
+  const truncated = usages.length === 100 && new Date(usages[99].started_at) > hours[0].start
+
+  return (
+    <>
+      <div className="chart">
+        <div className="chart-scale"><span>{max}</span><span>0</span></div>
+        <div className="chart-bars">
+          {hours.map((h) => (
+            <div key={h.start} className="chart-column" tabIndex="0" aria-label={`${h.label}: ${h.n} cycles`}>
+              <div className="chart-bar" style={{ height: `${(h.n / max) * 100}%` }} />
+              <span className="chart-tooltip">{h.label} · {h.n} {h.n === 1 ? 'cycle' : 'cycles'}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="chart-axis">
+        {[0, 6, 12, 18, 23].map((i) => <span key={i}>{hours[i].label}</span>)}
+      </div>
+      {truncated && <p className="hint">Only the 100 latest cycles are plotted.</p>}
+    </>
+  )
+}
+
+// The machine list: search, filter by status, edit, change status and print QR codes.
+function Machines({ machines, run, reload, onAdd, onShowQr }) {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('') // '' = all statuses
+  const [editingId, setEditingId] = useState(null) // machine being edited
+
+  const all = machines ?? []
+  const visible = all.filter(
+    (m) => (!filter || m.status === filter) && m.name.toLowerCase().includes(search.trim().toLowerCase())
+  )
+  const filters = [
+    { status: '', label: 'All', n: all.length },
+    ...STATUSES.map((s) => ({ status: s, label: STATUS_LABELS[s], n: all.filter((m) => m.status === s).length })),
+  ]
+
+  return (
+    <div className="card">
+      <div className="toolbar">
+        <div className="segmented">
+          {filters.map((f) => (
+            <button key={f.status} className={f.status === filter ? 'active' : ''} aria-pressed={f.status === filter} onClick={() => setFilter(f.status)}>
+              {f.label} <span>{f.n}</span>
+            </button>
+          ))}
+        </div>
+        <input type="search" placeholder="Search machines" aria-label="Search machines" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Type</th><th>Capacity</th><th>Status</th><th>Updated</th><th></th></tr>
+          </thead>
+          <tbody>
+            {visible.map((m) =>
+              m.id === editingId ? (
+                <EditRow
+                  key={m.id}
+                  machine={m}
+                  onCancel={() => setEditingId(null)}
+                  onSave={(body) =>
+                    run(async () => {
+                      await api.updateMachine(m.id, body)
+                      setEditingId(null)
+                    }, reload, 'Machine saved')
+                  }
+                />
+              ) : (
+                <tr key={m.id}>
+                  <td><strong>{m.name}</strong></td>
+                  <td className="capitalize">{m.type}</td>
+                  <td>{m.capacity_kg ? `${m.capacity_kg} kg` : '-'}</td>
+                  <td>
+                    <select
+                      className={`status-select ${m.status}`}
+                      aria-label={`Status of ${m.name}`}
+                      value={m.status}
+                      onChange={(e) => run(() => api.setStatus(m.id, e.target.value), reload, `${m.name} updated`)}
+                    >
+                      {STATUSES.map((s) => (
+                        <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="muted">{formatDateTime(m.status_updated_at)}</td>
+                  <td className="actions">
+                    <button className="btn secondary small" onClick={() => onShowQr(m)}>QR code</button>
+                    <button className="btn secondary small" onClick={() => setEditingId(m.id)}>Edit</button>
+                  </td>
+                </tr>
+              )
+            )}
+          </tbody>
+        </table>
+      </div>
+      {machines === null && <p className="empty">Loading...</p>}
+      {machines && all.length === 0 && (
+        <div className="empty-state">
+          <h3>No machines yet</h3>
+          <p className="muted">Add your first washer or dryer to start tracking it.</p>
+          <button className="btn" onClick={onAdd}>+ Add machine</button>
+        </div>
+      )}
+      {all.length > 0 && visible.length === 0 && <p className="empty">No machine matches.</p>}
+    </div>
+  )
+}
+
+// Usage history: every cycle started by a QR scan, newest first.
+function History({ history }) {
+  return (
+    <div className="card">
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Started</th><th>Machine</th><th>Duration</th><th>Price</th></tr>
+          </thead>
+          <tbody>
+            {history?.usages.map((u) => (
+              <tr key={u.id}>
+                <td className="muted">{formatDateTime(u.started_at)}</td>
+                <td><strong>{u.machine_name}</strong></td>
+                <td>{formatDuration(u.duration_seconds)}</td>
+                <td>{formatPrice(u.price_cents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {history === null && <p className="empty">Loading...</p>}
+      {history?.usages.length === 0 && (
+        <div className="empty-state">
+          <h3>No cycles yet</h3>
+          <p className="muted">Each time a customer scans a machine's QR code and starts it, it shows up here.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Laundromat details and pricing, plus deletion.
+function Settings({ laundromat, run, reloadLaundromats }) {
+  const [deleting, setDeleting] = useState(false) // delete confirmation open
+
+  function save(body) {
+    run(() => api.updateLaundromat(laundromat.id, body), reloadLaundromats, 'Settings saved')
+  }
+
+  function remove() {
+    setDeleting(false)
+    run(() => api.deleteLaundromat(laundromat.id), reloadLaundromats, 'Laundromat deleted')
+  }
+
+  return (
+    <div className="settings">
+      <section className="card panel">
+        <h2>Details and pricing</h2>
+        <LaundromatForm initial={laundromat} submitLabel="Save changes" onSubmit={save} />
+      </section>
+
+      <section className="card panel danger-zone">
+        <h2>Delete this laundromat</h2>
+        <p className="muted">Its machines and usage history are deleted too. This cannot be undone.</p>
+        <button className="btn secondary danger-text" onClick={() => setDeleting(true)}>Delete laundromat</button>
+      </section>
+
+      {deleting && (
+        <Modal title="Delete laundromat" onClose={() => setDeleting(false)}>
+          <p>
+            Delete <strong>{laundromat.name}</strong>? Its machines and usage history are deleted too.
+            This cannot be undone.
+          </p>
+          <div className="modal-actions">
+            <button className="btn secondary" onClick={() => setDeleting(false)}>Cancel</button>
+            <button className="btn danger" onClick={remove}>Delete</button>
+          </div>
+        </Modal>
+      )}
+    </div>
   )
 }
 
