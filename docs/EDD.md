@@ -76,7 +76,14 @@ CREATE TABLE users (
   id BIGSERIAL PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   name TEXT,
+  password_hash TEXT NOT NULL DEFAULT '',         -- bcrypt; empty = Google only
+  email_verified BOOLEAN NOT NULL DEFAULT false,  -- proved by Google login or a reset link
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE password_resets (        -- pending "forgot password" links
+  token_hash TEXT PRIMARY KEY,        -- SHA-256 of the emailed token
+  user_id BIGINT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL     -- 1 hour; single use
 );
 CREATE TABLE sessions (               -- one row per login
   token TEXT PRIMARY KEY,             -- random, sent by the UI as a Bearer token
@@ -87,11 +94,15 @@ CREATE TABLE sessions (               -- one row per login
 AutoMigrate only adds tables/columns/indexes; it never drops or alters existing columns. Adopt a versioned migration tool before changing the schema in production.
 
 ## API
-"Login" = `Authorization: Bearer <token>` from `POST /auth/google`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/machines/{id}/start`, `/machines/{id}/status`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
+"Login" = `Authorization: Bearer <token>` from `POST /auth/google`, `/auth/register` or `/auth/login`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/status`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
 | `POST /auth/google` | `{credential}` (Google ID token) | 200 `{token, user}` | 400, 401 bad token, 503 `GOOGLE_CLIENT_ID` unset |
+| `POST /auth/register` | `{email,password}` (password 8-72) | 201 `{token, user}` | 400, 409 email taken, 422 |
+| `POST /auth/login` | `{email,password}` | 200 `{token, user}` | 400, 401 wrong email or password |
+| `POST /auth/forgot-password` | `{email}` | 204 (also for unknown emails) | 400 |
+| `POST /auth/reset-password` | `{token,password}` | 204 | 400, 422 bad/expired link or password |
 | `POST /auth/logout` (login) | | 204 | 401 |
 | `POST /laundromats` (login) | `{name,address,city,cycle_seconds?,price_cents?}` (`cycle_seconds` defaults to `CYCLE_SECONDS`) | 201 laundromat | 400, 422 |
 | `GET /laundromats` (login) | | 200 `[laundromat]` | |
@@ -138,6 +149,14 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 - Any Google account can sign in (no allowlist yet). Session tokens are stored as-is (not hashed). `tokeninfo` costs one HTTP call per login; fine at this scale.
 - Config: `GOOGLE_CLIENT_ID` (set in `.env` next to `docker-compose.yml`; compose passes it to the API and, as `VITE_GOOGLE_CLIENT_ID`, to the UI).
 
+### Email and password
+- `handler/password.go`. Emails are lowercased; passwords are 8-72 characters, stored as bcrypt hashes. Register and login create the same kind of session as Google.
+- One account per email: Google and password sign in to the same user. A Google user adds a password through "Forgot password?".
+- Registering does not verify the email. So that nobody can register someone else's address and wait, the first Google login on an unverified account removes its password and closes its sessions.
+- Reset: `forgot-password` stores a hashed random token and emails `PUBLIC_URL/?reset=<token>` (in the background, always answering 204). `reset-password` uses the token once, sets the password, marks the email verified and deletes all the user's sessions.
+- Email: `internal/mailer` (stdlib `net/smtp`). Env `SMTP_ADDR`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. In dev the `mailpit` service catches everything: http://localhost:8025. For real emails set those variables in `.env`.
+- Not done: rate limiting on login and forgot-password (needed before going public).
+
 ## Key implementation notes
 - `routes.go` builds one `*http.ServeMux`, wrapped by middleware: request logging, panic recovery, `http.MaxBytesReader` (1 MB), and `Content-Type: application/json`.
 - Helpers: `writeJSON(w, code, v)`, `writeError(w, code, msg)`, `decodeJSON` with `DisallowUnknownFields`.
@@ -154,7 +173,7 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 
 ## Status
 - Done: api (all v1 endpoints), GORM, OpenAPI + Swagger UI, Docker setup, `api/` + `ui/` split.
-- UI done: Google login screen; app shell with a sidebar (laundromat switcher, navigation, account, theme toggle) and four pages kept in React state (no router): Overview (24 h revenue and cycles, occupancy, out-of-service count, cycles-per-hour bar chart, recent activity, live machine tiles), Machines (search, status filter, status dropdown, inline edit, printable QR label), History (latest cycles), Settings (laundromat details, cycle and price, delete with confirmation). Onboarding and empty states, success/error toasts, mobile layout, dark mode (saved in `localStorage` as `washer_theme`, defaults to the system setting, applied by an inline script in `index.html` before first paint); customer scan page (`/?scan=ID`) with a Start button. Plain CSS (`styles.css`: light tokens in `:root`, dark overrides in `[data-theme='dark']`), no UI or chart libraries. Machines are fetched whole every 2 s and filtered client-side; usages refresh every 5 s. The hourly chart is computed in the browser from the latest 100 usages (and says so when that is not the whole day).
+- UI done: Google / email login screens; app shell with a sidebar (laundromat switcher, navigation, account, theme toggle) and four pages kept in React state (no router): Overview (24 h revenue and cycles, occupancy, out-of-service count, cycles-per-hour bar chart, recent activity, live machine tiles), Machines (search, status filter, status dropdown, inline edit, printable QR label), History (latest cycles), Settings (laundromat details, cycle and price, delete with confirmation). Onboarding and empty states, success/error toasts, mobile layout, dark mode (saved in `localStorage` as `washer_theme`, defaults to the system setting, applied by an inline script in `index.html` before first paint); customer scan page (`/?scan=ID`) with a Start button. Plain CSS (`styles.css`: light tokens in `:root`, dark overrides in `[data-theme='dark']`), no UI or chart libraries. Machines are fetched whole every 2 s and filtered client-side; usages refresh every 5 s. The hourly chart is computed in the browser from the latest 100 usages (and says so when that is not the whole day).
 - Not started: all automated tests (see Testing), UI production build.
 
 ## Verification
@@ -172,5 +191,5 @@ curl 'localhost:8080/laundromats/1/machines?status=in_use'
 5. `make down` (or `make reset` to wipe data).
 
 ## Open assumptions (change if wrong)
-- Auth is Google SSO only (any Google account); the single status field is the whole "status" concept (no history).
+- Auth is Google SSO or email + password (anyone can sign up); the single status field is the whole "status" concept (no history).
 - Delete of laundromats and machines, and update of laundromats, are out of scope for v1. Machines can be edited (name/type/capacity) via `PUT /machines/{id}`.

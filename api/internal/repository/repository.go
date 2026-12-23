@@ -32,7 +32,7 @@ func Open(dsn string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}, &model.User{}, &model.Session{}, &model.Usage{}); err != nil {
+	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}, &model.User{}, &model.Session{}, &model.Usage{}, &model.PasswordReset{}); err != nil {
 		return nil, err
 	}
 	return &DB{db: g}, nil
@@ -312,4 +312,69 @@ func (d *DB) DeleteSession(ctx context.Context, token string) error {
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
 	return mapErr(tx.Delete(&model.Session{}, "token = ?", token).Error)
+}
+
+// CreateUser registers an email + password account. ErrDuplicate if the email is taken.
+func (d *DB) CreateUser(ctx context.Context, email, passwordHash string) (model.User, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	u := model.User{Email: email, PasswordHash: passwordHash}
+	err := tx.Create(&u).Error
+	return u, mapErr(err)
+}
+
+func (d *DB) GetUserByEmail(ctx context.Context, email string) (model.User, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	var u model.User
+	err := tx.Where("email = ?", email).First(&u).Error
+	return u, mapErr(err)
+}
+
+// VerifyEmailByGoogle runs on Google login. An unverified account may have been registered by
+// someone else with this email, so its password and sessions are removed before the owner gets in.
+func (d *DB) VerifyEmailByGoogle(ctx context.Context, userID int64) error {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	return mapErr(tx.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.User{}).Where("id = ? AND NOT email_verified", userID).
+			Updates(map[string]any{"email_verified": true, "password_hash": ""})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		return tx.Delete(&model.Session{}, "user_id = ?", userID).Error
+	}))
+}
+
+func (d *DB) CreatePasswordReset(ctx context.Context, tokenHash string, userID int64, ttl time.Duration) error {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	return mapErr(tx.Create(&model.PasswordReset{TokenHash: tokenHash, UserID: userID, ExpiresAt: time.Now().Add(ttl)}).Error)
+}
+
+// ResetPassword uses up a reset token: sets the new password and logs the user out everywhere.
+// ErrNotFound if the token is unknown, expired or already used.
+func (d *DB) ResetPassword(ctx context.Context, tokenHash, passwordHash string) error {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	return mapErr(tx.Transaction(func(tx *gorm.DB) error {
+		var reset model.PasswordReset
+		// DELETE ... RETURNING makes the token single use, even with two simultaneous requests.
+		res := tx.Clauses(clause.Returning{}).Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).Delete(&reset)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		err := tx.Model(&model.User{}).Where("id = ?", reset.UserID).
+			Updates(map[string]any{"password_hash": passwordHash, "email_verified": true}).Error
+		if err != nil {
+			return err
+		}
+		if err := tx.Delete(&model.PasswordReset{}, "user_id = ?", reset.UserID).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.Session{}, "user_id = ?", reset.UserID).Error
+	}))
 }

@@ -24,10 +24,22 @@ Put your OAuth Web client ID in a `.env` file next to `docker-compose.yml` (see 
 
     GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 
+## Email and password
+Sign up, sign in and "Forgot password?" work out of the box. In dev, reset emails are caught by Mailpit: http://localhost:8025. For real emails, add to `.env`:
+
+    SMTP_ADDR=smtp.example.com:587
+    SMTP_USER=...
+    SMTP_PASSWORD=...
+    SMTP_FROM=no-reply@example.com
+
 ## Endpoints
-All except `/auth/google`, `/machines/{id}/start`, `/machines/{id}/qr.png`, `/healthz` and `/docs` need `Authorization: Bearer <token>` (from `POST /auth/google`).
+All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/qr.png`, `/healthz` and `/docs` need `Authorization: Bearer <token>` (from `/auth/google`, `/auth/register` or `/auth/login`).
 
     POST   /auth/google                      {credential}  Google ID token -> {token,user}
+    POST   /auth/register                    {email,password} -> {token,user}
+    POST   /auth/login                       {email,password} -> {token,user}
+    POST   /auth/forgot-password             {email}  emails a reset link
+    POST   /auth/reset-password              {token,password}
     POST   /auth/logout
     POST   /laundromats                      {name,address,city,cycle_seconds?,price_cents?}
     GET    /laundromats | /laundromats/{id}

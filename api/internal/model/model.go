@@ -1,6 +1,7 @@
 package model
 
 import (
+	"net/mail"
 	"strings"
 	"time"
 )
@@ -107,12 +108,47 @@ func (m *NewMachine) Validate() string {
 	return ""
 }
 
-// User is someone who signed in with Google (created on first login).
+// User is someone who signed up with email and password, or with Google (created on first login).
 type User struct {
 	ID        int64     `json:"id" gorm:"primaryKey"`
 	Email     string    `json:"email" gorm:"not null;uniqueIndex"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
+
+	PasswordHash string `json:"-" gorm:"not null;default:''"` // bcrypt; empty = Google only
+	// True once the user proved they own the email (Google login or password reset link).
+	EmailVerified bool `json:"-" gorm:"not null;default:false"`
+}
+
+// PasswordReset is a pending "forgot password" link. Only a hash of the emailed token is stored.
+type PasswordReset struct {
+	TokenHash string    `gorm:"primaryKey"`
+	UserID    int64     `gorm:"not null;index"`
+	ExpiresAt time.Time `gorm:"not null"`
+}
+
+// Credentials is the body of register and login.
+type Credentials struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// NormalizeEmail makes "Bob@x.com " and "bob@x.com" the same account.
+func NormalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
+func (c *Credentials) Validate() string {
+	c.Email = NormalizeEmail(c.Email)
+	if a, err := mail.ParseAddress(c.Email); err != nil || a.Address != c.Email {
+		return "invalid email"
+	}
+	return ValidatePassword(c.Password)
+}
+
+func ValidatePassword(p string) string {
+	if len(p) < 8 || len(p) > 72 { // 72 bytes is the most bcrypt accepts
+		return "password must be 8 to 72 characters"
+	}
+	return ""
 }
 
 // Session is a login: the random Token is what the UI sends as "Authorization: Bearer <token>".

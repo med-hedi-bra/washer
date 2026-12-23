@@ -31,7 +31,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           handler.New(db, cfg.PublicURL, cfg.Cycle, cfg.GoogleClientID),
+		Handler:           handler.New(db, cfg.PublicURL, cfg.Cycle, cfg.GoogleClientID, cfg.SMTP),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

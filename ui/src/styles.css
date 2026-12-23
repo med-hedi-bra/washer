@@ -105,6 +105,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
 
 /* ---- notices ---- */
 .notice { padding: 10px 12px; border-radius: 8px; font-size: .9rem; margin-top: 14px; }
+.notice.success { background: var(--ok-bg); color: var(--ok-fg); }
 .notice.error { background: var(--out-bg); color: var(--out-fg); }
 .toast {
   position: fixed; bottom: 20px; right: 20px; z-index: 30; max-width: 360px; cursor: pointer;
@@ -161,9 +162,6 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .dot.out_of_service { background: var(--out-dot); }
 .meter { height: 6px; border-radius: 999px; background: var(--primary-soft); overflow: hidden; }
 .meter div { height: 100%; border-radius: 999px; background: var(--primary); }
-
-.link { padding: 0; border: 0; background: none; color: var(--primary-text); font: inherit; font-size: .85rem; cursor: pointer; }
-.link:hover { text-decoration: underline; }
 
 /* ---- hourly chart ---- */
 .chart { display: flex; flex: 1; gap: 8px; min-height: 170px; }
@@ -290,6 +288,10 @@ td.muted { white-space: nowrap; }
   display: flex; flex-direction: column; gap: 6px;
 }
 .google-button { margin-top: 18px; min-height: 44px; }
+.auth-card form { margin-top: 14px; }
+.auth-links { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.link { padding: 0; border: 0; background: none; color: var(--primary-text); font: inherit; font-size: .85rem; cursor: pointer; }
+.link:hover { text-decoration: underline; }
 
 /* ---- QR scan page (customers, on a phone) ---- */
 .scan-page { min-height: 100vh; display: grid; place-items: center; padding: 20px; }

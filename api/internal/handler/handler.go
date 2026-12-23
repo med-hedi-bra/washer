@@ -13,6 +13,7 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"washer-api/internal/docs"
+	"washer-api/internal/mailer"
 	"washer-api/internal/model"
 	"washer-api/internal/repository"
 )
@@ -23,16 +24,21 @@ type Handler struct {
 	cycle     time.Duration // cycle length given to a new laundromat that does not say (CYCLE_SECONDS)
 
 	googleClientID string // accepted audience of Google ID tokens
+	mailer         mailer.Mailer
 }
 
 // New returns the fully wired http.Handler (routes + middleware).
-func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID string) http.Handler {
-	h := &Handler{s: s, publicURL: strings.TrimRight(publicURL, "/"), cycle: cycle, googleClientID: googleClientID}
+func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID string, m mailer.Mailer) http.Handler {
+	h := &Handler{s: s, publicURL: strings.TrimRight(publicURL, "/"), cycle: cycle, googleClientID: googleClientID, mailer: m}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /openapi.yaml", docs.Spec)
 	mux.HandleFunc("GET /docs", docs.UI)
 	mux.HandleFunc("POST /auth/google", h.loginGoogle)
+	mux.HandleFunc("POST /auth/register", h.register)
+	mux.HandleFunc("POST /auth/login", h.login)
+	mux.HandleFunc("POST /auth/forgot-password", h.forgotPassword)
+	mux.HandleFunc("POST /auth/reset-password", h.resetPassword)
 	mux.HandleFunc("POST /auth/logout", h.requireLogin(h.logout))
 	mux.HandleFunc("POST /laundromats", h.requireLogin(h.createLaundromat))
 	mux.HandleFunc("GET /laundromats", h.requireLogin(h.listLaundromats))
@@ -48,7 +54,7 @@ func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID
 	// Public on purpose: customers scan the QR code without an account.
 	mux.HandleFunc("POST /machines/{id}/start", h.startMachine)
 	mux.HandleFunc("GET /machines/{id}/status", h.machineStatus) // the scan page polls it for the countdown
-	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR) // opened as a plain link, so it cannot send a token
+	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR)     // opened as a plain link, so it cannot send a token
 	return cors(recoverer(logger(mux)))
 }
 

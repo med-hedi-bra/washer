@@ -57,9 +57,18 @@ function ThemeToggle({ theme, onToggle }) {
   )
 }
 
-// Shows the Google login until we have a session, then the admin UI.
+// Shows the login until we have a session, then the admin UI.
 function AdminGate({ theme, onToggleTheme }) {
   const [user, setUser] = useState(getSession()?.user)
+  const [resetToken, setResetToken] = useState(new URLSearchParams(window.location.search).get('reset'))
+  const [notice, setNotice] = useState('') // success message shown on the login page
+
+  // Leave the reset page and drop the token from the address bar.
+  function closeReset(message) {
+    window.history.replaceState(null, '', '/')
+    setResetToken(null)
+    setNotice(message)
+  }
 
   function logout() {
     api.logout().catch(() => {}) // best effort: the token also expires by itself
@@ -67,35 +76,33 @@ function AdminGate({ theme, onToggleTheme }) {
     setUser(null)
   }
 
-  if (!user) return <Login onLogin={setUser} theme={theme} onToggleTheme={onToggleTheme} />
+  if (resetToken) {
+    return (
+      <AuthLayout theme={theme} onToggleTheme={onToggleTheme}>
+        <ResetPassword
+          token={resetToken}
+          onDone={() => {
+            clearSession() // the API has just logged this account out everywhere
+            setUser(null)
+            closeReset('Password changed. You can now sign in.')
+          }}
+          onCancel={() => closeReset('')}
+        />
+      </AuthLayout>
+    )
+  }
+  if (!user) {
+    return (
+      <AuthLayout theme={theme} onToggleTheme={onToggleTheme}>
+        <Login onLogin={setUser} initialNotice={notice} />
+      </AuthLayout>
+    )
+  }
   return <Admin user={user} onLogout={logout} theme={theme} onToggleTheme={onToggleTheme} />
 }
 
-// Renders Google's "Sign in with Google" button and trades its ID token for our session.
-function Login({ onLogin, theme, onToggleTheme }) {
-  const buttonRef = useRef(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!window.google) {
-      setError('Could not load Google sign-in. Check your connection.')
-      return
-    }
-    window.google.accounts.id.initialize({
-      client_id: GOOGLE_CLIENT_ID,
-      callback: async ({ credential }) => {
-        try {
-          const session = await api.loginWithGoogle(credential)
-          saveSession(session)
-          onLogin(session.user)
-        } catch (e) {
-          setError(e.message)
-        }
-      },
-    })
-    window.google.accounts.id.renderButton(buttonRef.current, { theme: 'outline', size: 'large', width: 280 })
-  }, [])
-
+// The two-column page around the login and reset password forms.
+function AuthLayout({ theme, onToggleTheme, children }) {
   return (
     <div className="auth">
       <section className="auth-hero">
@@ -109,15 +116,164 @@ function Login({ onLogin, theme, onToggleTheme }) {
       </section>
       <section className="auth-panel">
         <div className="auth-toggle"><ThemeToggle theme={theme} onToggle={onToggleTheme} /></div>
-        <div className="auth-card">
-          <h2>Welcome back</h2>
-          <p className="muted">Sign in to manage your laundromats.</p>
-          {!GOOGLE_CLIENT_ID && <p className="notice error">VITE_GOOGLE_CLIENT_ID is not set.</p>}
-          <div ref={buttonRef} className="google-button" />
-          {error && <p className="notice error">{error}</p>}
-        </div>
+        <div className="auth-card">{children}</div>
       </section>
     </div>
+  )
+}
+
+const LOGIN_MODES = {
+  login: { title: 'Welcome back', subtitle: 'Sign in to manage your laundromats.', submit: 'Sign in' },
+  register: { title: 'Create your account', subtitle: 'Sign up to manage your laundromats.', submit: 'Sign up' },
+  forgot: { title: 'Forgot your password?', subtitle: 'We email you a link to choose a new one.', submit: 'Send the link' },
+}
+
+// Sign in, sign up or ask for a reset link, by email and password or with Google.
+function Login({ onLogin, initialNotice }) {
+  const buttonRef = useRef(null)
+  const [mode, setMode] = useState('login') // a key of LOGIN_MODES
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState(initialNotice)
+  const [error, setError] = useState('')
+
+  function signedIn(session) {
+    saveSession(session)
+    onLogin(session.user)
+  }
+
+  function switchMode(next) {
+    setMode(next)
+    setPassword('')
+    setNotice('')
+    setError('')
+  }
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    setNotice('')
+    setError('')
+    try {
+      if (mode === 'forgot') {
+        await api.forgotPassword(email)
+        setNotice('If an account exists for this email, a reset link is on its way.')
+      } else {
+        const signIn = mode === 'register' ? api.register : api.login
+        signedIn(await signIn(email, password))
+      }
+    } catch (e) {
+      setError(e.message)
+    }
+    setBusy(false)
+  }
+
+  // Renders Google's "Sign in with Google" button and trades its ID token for our session.
+  useEffect(() => {
+    if (!window.google) {
+      setError('Could not load Google sign-in. Check your connection.')
+      return
+    }
+    window.google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: async ({ credential }) => {
+        try {
+          signedIn(await api.loginWithGoogle(credential))
+        } catch (e) {
+          setError(e.message)
+        }
+      },
+    })
+    window.google.accounts.id.renderButton(buttonRef.current, { theme: 'outline', size: 'large', width: 280 })
+  }, [])
+
+  const { title, subtitle, submit: submitLabel } = LOGIN_MODES[mode]
+
+  return (
+    <>
+      <h2>{title}</h2>
+      <p className="muted">{subtitle}</p>
+      {notice && <p className="notice success">{notice}</p>}
+
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>Email</span>
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        </label>
+        {mode !== 'forgot' && (
+          <label className="field">
+            <span>Password</span>
+            <input
+              type="password"
+              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+              minLength={mode === 'register' ? 8 : undefined}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+            {mode === 'register' && <small className="hint">At least 8 characters</small>}
+          </label>
+        )}
+        <button className="btn" disabled={busy}>{submitLabel}</button>
+      </form>
+
+      {error && <p className="notice error">{error}</p>}
+
+      <div className="auth-links">
+        {mode === 'login' && (
+          <>
+            <button className="link" onClick={() => switchMode('forgot')}>Forgot password?</button>
+            <button className="link" onClick={() => switchMode('register')}>Create an account</button>
+          </>
+        )}
+        {mode !== 'login' && <button className="link" onClick={() => switchMode('login')}>Back to sign in</button>}
+      </div>
+
+      {/* hidden rather than removed: Google draws its button into this div only once */}
+      <div hidden={mode === 'forgot'}>
+        {!GOOGLE_CLIENT_ID && <p className="notice error">VITE_GOOGLE_CLIENT_ID is not set.</p>}
+        <div ref={buttonRef} className="google-button" />
+      </div>
+    </>
+  )
+}
+
+// Opened from the reset email: choose a new password.
+function ResetPassword({ token, onDone, onCancel }) {
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api.resetPassword(token, password)
+      onDone()
+    } catch (e) {
+      setError(e.message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <h2>Choose a new password</h2>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>New password</span>
+          <input type="password" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />
+          <small className="hint">At least 8 characters</small>
+        </label>
+        <button className="btn" disabled={busy}>Change password</button>
+      </form>
+      {error && <p className="notice error">{error}</p>}
+      <div className="auth-links">
+        <button className="link" onClick={onCancel}>Back to sign in</button>
+      </div>
+    </>
   )
 }
 

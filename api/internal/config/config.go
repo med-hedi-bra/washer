@@ -4,6 +4,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"washer-api/internal/mailer"
 )
 
 type Config struct {
@@ -13,6 +15,8 @@ type Config struct {
 	Cycle       time.Duration // how long a machine stays in_use after a scan
 
 	GoogleClientID string // OAuth "Web application" client ID; the Google ID token must be issued for it
+
+	SMTP mailer.Mailer // where password reset emails are sent from
 }
 
 func Load() Config {
@@ -27,6 +31,13 @@ func Load() Config {
 		Cycle:       time.Duration(secs) * time.Second,
 
 		GoogleClientID: os.Getenv("GOOGLE_CLIENT_ID"),
+
+		SMTP: mailer.Mailer{
+			Addr:     getenv("SMTP_ADDR", "localhost:1025"),
+			User:     os.Getenv("SMTP_USER"),
+			Password: os.Getenv("SMTP_PASSWORD"),
+			From:     getenv("SMTP_FROM", "no-reply@washer.local"),
+		},
 	}
 }
 

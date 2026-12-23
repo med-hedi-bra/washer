@@ -18,7 +18,7 @@ Operators have no single place to see which machines in which laundromat are fre
 Roles/permissions, payments (the price is informational), reservations, real IoT/hardware integration, multi-tenant, pagination, status history.
 
 ## Users
-Admins sign in with Google (any Google account) to manage laundromats and machines. Customers scan a QR code and start a machine without an account.
+Admins sign in with Google or with an email and password to manage laundromats and machines. Customers scan a QR code and start a machine without an account.
 
 ## Functional requirements
 | ID | Requirement |
@@ -40,6 +40,8 @@ Admins sign in with Google (any Google account) to manage laundromats and machin
 | F15 | Usage history: every cycle started by a QR scan is recorded (machine, time, duration, price); the dashboard shows the last 24 h totals and the latest cycles |
 | F16 | Light and dark theme (follows the system by default, switchable, remembered) |
 | F17 | The scan page shows the machine name, a live countdown while it runs, and a "done" message when the cycle ends (while the page is open) |
+| F18 | Sign up and sign in with email and password |
+| F19 | Reset a forgotten password through an emailed link (1 hour, single use) |
 | F20 | Dashboard organised as Overview (key figures, cycles per hour, recent activity, live machine status), Machines (search and filter), History and Settings pages, usable on a phone |
 | F21 | Print a machine's QR code as a label |
 

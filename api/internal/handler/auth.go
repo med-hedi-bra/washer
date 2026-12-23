@@ -39,11 +39,19 @@ func (h *Handler) loginGoogle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid google token")
 		return
 	}
-	user, err := h.s.UpsertUser(r.Context(), email, name)
+	user, err := h.s.UpsertUser(r.Context(), model.NormalizeEmail(email), name)
+	if err == nil {
+		err = h.s.VerifyEmailByGoogle(r.Context(), user.ID)
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	h.startSession(w, r, http.StatusOK, user)
+}
+
+// startSession logs the user in: every way of signing in ends here.
+func (h *Handler) startSession(w http.ResponseWriter, r *http.Request, code int, user model.User) {
 	token, err := newToken()
 	if err == nil {
 		err = h.s.CreateSession(r.Context(), token, user.ID, sessionTTL)
@@ -52,7 +60,7 @@ func (h *Handler) loginGoogle(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": user})
+	writeJSON(w, code, map[string]any{"token": token, "user": user})
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {

@@ -22,6 +22,11 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5173}   # put your LAN IP here so phones can scan: http://192.168.x.x:5173
       CYCLE_SECONDS: "10"                                # default cycle length of a new laundromat (each laundromat has its own cycle_seconds)
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}            # Google OAuth Web client ID (put it in .env)
+      # Password reset emails. Default: Mailpit (read them at http://localhost:8025). Set these in .env for real emails.
+      SMTP_ADDR: ${SMTP_ADDR:-mailpit:1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@washer.local}
     ports:
       - "8080:8080"
     depends_on:
@@ -39,6 +44,12 @@ services:
       - /app/node_modules    # keep the container's installed modules
     depends_on:
       - api
+
+  # Dev mail server: catches every email the API sends, nothing leaves your machine.
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"
 
   pgadmin:
     image: dpage/pgadmin4:latest
