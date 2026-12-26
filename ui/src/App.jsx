@@ -292,6 +292,7 @@ function ScanPage({ machineId }) {
   const [endsAt, setEndsAt] = useState(0) // browser time when the cycle ends (the countdown ticks locally)
   const [total, setTotal] = useState(0) // cycle length in seconds, for the progress bar
   const [wasRunning, setWasRunning] = useState(false) // seen running on this page: so "available" now means done
+  const [startedHere, setStartedHere] = useState(false) // only whoever started the cycle is told it is done
   const [now, setNow] = useState(Date.now())
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
@@ -316,6 +317,7 @@ function ScanPage({ machineId }) {
     setError('')
     try {
       await api.startMachine(machineId)
+      setStartedHere(true)
       await refresh()
     } catch (e) {
       setError(e.message)
@@ -323,7 +325,10 @@ function ScanPage({ machineId }) {
     setStarting(false)
   }
 
+  const done = startedHere && wasRunning && info?.status === 'available'
+
   useEffect(() => {
+    if (done) return // final screen: someone else's next cycle must not show up here
     refresh()
     const poll = setInterval(refresh, 5000)
     const tick = setInterval(() => setNow(Date.now()), 1000)
@@ -333,10 +338,9 @@ function ScanPage({ machineId }) {
       clearInterval(tick)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [])
+  }, [done])
 
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000))
-  const done = wasRunning && info?.status === 'available'
 
   useEffect(() => {
     if (left === 0 && info?.status === 'in_use') refresh() // the countdown ended: do not wait for the next poll
@@ -368,7 +372,9 @@ function ScanPage({ machineId }) {
             <h2>{info.name} is running</h2>
             <div className="countdown">{formatClock(left)}</div>
             <div className="progress"><div style={{ width: `${total ? 100 - (left / total) * 100 : 0}%` }} /></div>
-            <p className="muted">Keep this page open: it tells you when the cycle is over.</p>
+            <p className="muted">
+              {startedHere ? 'Keep this page open: it tells you when the cycle is over.' : 'You can start it when this cycle ends.'}
+            </p>
           </>
         )}
 
