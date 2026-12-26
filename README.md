@@ -54,7 +54,7 @@ All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-passwo
     PUT    /machines/{id}               {name,type,capacity_kg?}
     POST   /machines/{id}/start?token=  QR scan: available -> in_use, auto-free after the laundromat's cycle
     GET    /machines/{id}/status        public: name, status, seconds left (scan page countdown)
-    GET    /machines/{id}/qr.png        owner only: QR code with the start token (phones need PUBLIC_URL=http://<LAN-IP>:5173)
+    GET    /machines/{id}/qr.png        owner only: QR code with the start token, valid 90 days (phones need PUBLIC_URL=http://<LAN-IP>:5173)
     GET    /healthz
     GET    /docs          Swagger UI (spec at /openapi.yaml)
 

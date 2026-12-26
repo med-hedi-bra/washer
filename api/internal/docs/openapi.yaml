@@ -382,7 +382,7 @@ paths:
     post:
       tags: [machines]
       summary: Start a machine (what a QR scan does)
-      description: No login needed, but `token` must be the one in the machine's QR code. Moves an `available` machine to `in_use`. It returns to `available` by itself after the laundromat's `cycle_seconds`, and the cycle is added to its usage history. A missing or wrong token gives 404, like an unknown id.
+      description: No login needed, but `token` must be the one in the machine's QR code, not older than 90 days. Moves an `available` machine to `in_use`. It returns to `available` by itself after the laundromat's `cycle_seconds`, and the cycle is added to its usage history. A missing, wrong or expired token gives 404, like an unknown id.
       parameters:
         - name: token
           in: query
@@ -403,7 +403,7 @@ paths:
     get:
       tags: [machines]
       summary: QR code (PNG) that opens the scan page for this machine
-      description: Owner only, because the image holds the machine's start token.
+      description: Owner only, because the image holds the machine's start token. If the token has expired, a new one is generated first.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -538,4 +538,5 @@ components:
         status: { $ref: "#/components/schemas/Status" }
         status_updated_at: { type: string, format: date-time }
         in_use_until: { type: string, format: date-time, nullable: true, description: "Set while a scan-started cycle runs" }
+        qr_expires_at: { type: string, format: date-time, description: "When the printed QR code stops working" }
         created_at: { type: string, format: date-time }

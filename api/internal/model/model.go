@@ -88,6 +88,8 @@ type Machine struct {
 	// Secret in the machine's QR code: only who can scan it can start the machine. Never in JSON.
 	// The database generates it, so AutoMigrate also gives one to machines that already exist.
 	QRToken string `json:"-" gorm:"not null;default:gen_random_uuid()"`
+	// After this the token cannot start the machine: the owner prints a new code. The default is the token's lifetime.
+	QRExpiresAt time.Time `json:"qr_expires_at" gorm:"not null;default:now() + interval '90 days'"`
 
 	Usages []Usage `json:"-" gorm:"constraint:OnDelete:CASCADE"`
 }

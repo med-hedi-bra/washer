@@ -322,13 +322,17 @@ func (h *Handler) machineStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"name": m.Name, "status": m.Status, "seconds_left": secondsLeft})
 }
 
-// machineQR returns a PNG QR code of the scan page URL for this machine.
+// machineQR returns a PNG QR code of the scan page URL for this machine, with a new token if it had expired.
 func (h *Handler) machineQR(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	m, err := h.s.GetMachineOfUser(r.Context(), currentUser(r).ID, id)
+	if _, err := h.s.GetMachineOfUser(r.Context(), currentUser(r).ID, id); err != nil { // 404 if not yours
+		fail(w, err)
+		return
+	}
+	m, err := h.s.RenewExpiredQRToken(r.Context(), id)
 	if err != nil {
 		fail(w, err)
 		return

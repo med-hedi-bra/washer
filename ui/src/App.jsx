@@ -680,6 +680,8 @@ function Workspace({ laundromat, page, onNavigate, run, reloadLaundromats }) {
             <strong>{qrMachine.name}</strong>
             <QrImage machine={qrMachine} />
             <span>Scan to start · {laundromat.name}</span>
+            {/* from the polled list, not qrMachine: opening the code may have just renewed it */}
+            <span>Valid until {new Date(machines.find((m) => m.id === qrMachine.id)?.qr_expires_at).toLocaleDateString()}</span>
           </div>
           <p className="muted qr-help">Stick it on the machine. Customers scan it to start a cycle.</p>
           <div className="modal-actions">
@@ -1058,7 +1060,9 @@ function Machines({ machines, run, reload, onAdd, onShowQr }) {
                   </td>
                   <td className="muted">{formatDateTime(m.status_updated_at)}</td>
                   <td className="actions">
-                    <button className="btn secondary small" onClick={() => onShowQr(m)}>QR code</button>
+                    <button className="btn secondary small" onClick={() => onShowQr(m)}>
+                      {new Date(m.qr_expires_at) < new Date() ? 'QR expired: reprint' : 'QR code'}
+                    </button>
                     <button className="btn secondary small" onClick={() => setEditingId(m.id)}>Edit</button>
                   </td>
                 </tr>
