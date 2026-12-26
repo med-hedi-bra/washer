@@ -168,7 +168,9 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 
 ## Testing
 `make test` recreates a `washer_test` database in the compose Postgres and runs `go test ./...` (stdlib `testing` only).
-- `model/model_test.go`: validation.
+- `model/model_test.go`: validation and email normalization.
+- `handler/unit_test.go`: stats parameters and day filling, id and JSON parsing, error mapping, CORS preflight (no database).
+- `config/config_test.go`: `CYCLE_SECONDS` fallback.
 - `handler/handler_test.go`: real routes through `httptest` against that database: login/logout, ownership (404), starting a machine. Skipped without `TEST_DATABASE_URL`.
 
 Not covered yet: update routes, stats, password reset, Google login, auto-release, the UI.

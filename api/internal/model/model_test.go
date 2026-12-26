@@ -1,6 +1,9 @@
 package model
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCredentialsValidate(t *testing.T) {
 	tests := []struct {
@@ -49,5 +52,27 @@ func TestNewMachineValidate(t *testing.T) {
 		if in.Validate() == "" {
 			t.Errorf("accepted %+v", in)
 		}
+	}
+}
+
+func TestValidatePasswordLimits(t *testing.T) {
+	for length, valid := range map[int]bool{7: false, 8: true, 72: true, 73: false} {
+		if msg := ValidatePassword(strings.Repeat("a", length)); (msg == "") != valid {
+			t.Errorf("length %d: got message %q", length, msg)
+		}
+	}
+}
+
+func TestStatusValid(t *testing.T) {
+	for status, valid := range map[Status]bool{StatusAvailable: true, StatusInUse: true, StatusOutOfService: true, "": false, "broken": false} {
+		if status.Valid() != valid {
+			t.Errorf("%q: got %v", status, !valid)
+		}
+	}
+}
+
+func TestNormalizeEmail(t *testing.T) {
+	if got := NormalizeEmail("  Bob@X.com "); got != "bob@x.com" {
+		t.Errorf("got %q", got)
 	}
 }

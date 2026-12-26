@@ -35,4 +35,7 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 - Configured in `.mcp.json` (remote server `https://api.githubcopilot.com/mcp/`). The token is not in the repo: `GITHUB_PERSONAL_ACCESS_TOKEN` is exported in `~/.bashrc`, so launch `claude` from a shell that loaded it.
 
 ## Tests
-Basic Go tests run with `make test` (see `docs/EDD.md`, Testing). Do not add tests unless asked. Verify changes with `make vet`, `make test` and curl against the running stack.
+- Every new feature or behavior change comes with tests, in the same change; a bug fix gets a test that would have caught it.
+- Pure logic (validation, parsing, helpers): unit test next to the code, no database. Routes (status codes, login, ownership): `api/internal/handler/handler_test.go`, against the real test database.
+- Keep them simple: stdlib `testing` only, table tests for several cases.
+- Run `make test` and `make vet` before saying the work is done, and curl the running stack. See `docs/EDD.md`, Testing. The UI has no test setup yet.
