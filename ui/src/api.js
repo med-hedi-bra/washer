@@ -56,17 +56,7 @@ export const api = {
   updateMachine: (machineId, body) =>
     request(`/machines/${machineId}`, { method: 'PUT', body: JSON.stringify(body) }),
   machineStatus: (machineId) => request(`/machines/${machineId}/status`), // public: used by the scan page
-  // The token comes from the scanned QR code.
-  startMachine: (machineId, token) =>
-    request(`/machines/${machineId}/start?token=${encodeURIComponent(token)}`, { method: 'POST' }),
-  // Owner only, so an <img src> cannot load it (no Authorization header): fetch it as a blob.
-  qrCode: async (machineId) => {
-    const res = await fetch(`${API_URL}/machines/${machineId}/qr.png`, {
-      headers: { Authorization: `Bearer ${getSession()?.token}` },
-    })
-    if (!res.ok) throw new Error('Could not load the QR code')
-    return res.blob()
-  },
+  startMachine: (machineId) => request(`/machines/${machineId}/start`, { method: 'POST' }),
   setStatus: (machineId, status) =>
     request(`/machines/${machineId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 }

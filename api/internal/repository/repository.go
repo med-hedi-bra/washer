@@ -206,29 +206,13 @@ func (d *DB) UpdateMachineStatus(ctx context.Context, id int64, s model.Status) 
 	return d.GetMachine(ctx, id)
 }
 
-// RenewExpiredQRToken gives the machine a new token and expiry date, only if the current one has expired
-// (a printed code must keep working until then).
-func (d *DB) RenewExpiredQRToken(ctx context.Context, id int64) (model.Machine, error) {
-	tx, cancel := d.ctx(ctx)
-	defer cancel()
-	err := tx.Model(&model.Machine{}).Where("id = ? AND qr_expires_at <= ?", id, time.Now()).
-		Updates(map[string]any{"qr_token": gorm.Expr("DEFAULT"), "qr_expires_at": gorm.Expr("DEFAULT")}).Error
-	if err != nil {
-		return model.Machine{}, mapErr(err)
-	}
-	return d.GetMachine(ctx, id)
-}
-
 // StartMachine moves an `available` machine to `in_use` for its laundromat's cycle and records a usage.
 // The WHERE makes it atomic: two simultaneous scans cannot both win.
-// Returns ErrNotFound for an unknown id or a wrong or expired QR token, ErrNotAvailable (with the machine) if it was busy.
-func (d *DB) StartMachine(ctx context.Context, id int64, qrToken string) (model.Machine, error) {
-	m, err := d.GetMachine(ctx, id)
+// Returns ErrNotAvailable (with the machine) if it was busy.
+func (d *DB) StartMachine(ctx context.Context, id int64) (model.Machine, error) {
+	m, err := d.GetMachine(ctx, id) // 404 for an unknown id
 	if err != nil {
 		return m, err
-	}
-	if qrToken != m.QRToken || time.Now().After(m.QRExpiresAt) {
-		return model.Machine{}, ErrNotFound
 	}
 	tx, cancel := d.ctx(ctx)
 	defer cancel()

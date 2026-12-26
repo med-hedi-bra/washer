@@ -52,10 +52,10 @@ func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID
 	mux.HandleFunc("GET /machines/{id}", h.requireLogin(h.getMachine))
 	mux.HandleFunc("PUT /machines/{id}", h.requireLogin(h.updateMachine))
 	mux.HandleFunc("PATCH /machines/{id}/status", h.requireLogin(h.updateStatus))
-	mux.HandleFunc("GET /machines/{id}/qr.png", h.requireLogin(h.machineQR)) // owner only: the image holds the start token
 	// Public on purpose: customers scan the QR code without an account.
 	mux.HandleFunc("POST /machines/{id}/start", h.startMachine)
 	mux.HandleFunc("GET /machines/{id}/status", h.machineStatus) // the scan page polls it for the countdown
+	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR)     // opened as a plain link, so it cannot send a token
 	return cors(recoverer(logger(mux)))
 }
 
@@ -287,11 +287,7 @@ func (h *Handler) startMachine(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	m, err := h.s.StartMachine(r.Context(), id, r.URL.Query().Get("token"))
-	if errors.Is(err, repository.ErrNotFound) { // unknown machine or wrong token: same answer
-		writeError(w, http.StatusNotFound, "unknown machine or outdated QR code: scan the code on the machine")
-		return
-	}
+	m, err := h.s.StartMachine(r.Context(), id)
 	if errors.Is(err, repository.ErrNotAvailable) {
 		writeError(w, http.StatusConflict, "machine is not available (status: "+string(m.Status)+")")
 		return
@@ -322,23 +318,17 @@ func (h *Handler) machineStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"name": m.Name, "status": m.Status, "seconds_left": secondsLeft})
 }
 
-// machineQR returns a PNG QR code of the scan page URL for this machine, with a new token if it had expired.
+// machineQR returns a PNG QR code of the scan page URL for this machine.
 func (h *Handler) machineQR(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	if _, err := h.s.GetMachineOfUser(r.Context(), currentUser(r).ID, id); err != nil { // 404 if not yours
+	if _, err := h.s.GetMachine(r.Context(), id); err != nil { // 404 for unknown machine
 		fail(w, err)
 		return
 	}
-	m, err := h.s.RenewExpiredQRToken(r.Context(), id)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	scanURL := h.publicURL + "/?scan=" + strconv.FormatInt(id, 10) + "&token=" + m.QRToken
-	png, err := qrcode.Encode(scanURL, qrcode.Medium, 256)
+	png, err := qrcode.Encode(h.publicURL+"/?scan="+strconv.FormatInt(id, 10), qrcode.Medium, 256)
 	if err != nil {
 		fail(w, err)
 		return

@@ -31,9 +31,9 @@ Admins sign in with Google or with an email and password to manage laundromats a
 | F6 | Update machine status: `available`, `in_use`, `out_of_service` |
 | F7 | `GET /healthz` checks the API and DB |
 | F8 | Edit a machine (name, type, capacity_kg); status stays changeable only via F6 |
-| F9 | QR code per machine; scanning it starts the machine (`available` -> `in_use`). The code holds a secret token, so the machine id alone cannot start it. The token expires after 90 days; the owner then prints a new code |
+| F9 | QR code per machine; scanning it starts the machine (`available` -> `in_use`) |
 | F10 | A started machine returns to `available` automatically after its laundromat's cycle length (F14) |
-| F11 | Sign in with Google; all management endpoints require login (QR start, scan page status and health stay public; the QR image is for the owner only) |
+| F11 | Sign in with Google; all management endpoints require login (QR start, QR image and health stay public) |
 | F12 | A laundromat belongs to the user who created it; each user sees and edits only their own laundromats and machines |
 | F13 | Edit and delete a laundromat (deleting also removes its machines and usage history) |
 | F14 | Per-laundromat settings: cycle length (seconds) and price per cycle |
