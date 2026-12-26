@@ -72,6 +72,18 @@ CREATE TABLE usages (                 -- one row per cycle started by a scan
   price_cents INT NOT NULL            -- so editing the settings never rewrites history
 );
 CREATE INDEX idx_usage_laundromat_started ON usages(laundromat_id, started_at);
+CREATE TABLE push_subscriptions (     -- who to notify when the running cycle ends
+  machine_id BIGINT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL,             -- the browser's push service URL
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT ''     -- SMS instead of push
+);
+CREATE TABLE sms_logs (               -- SMS asked in the last 24 h, for the limits
+  id BIGSERIAL PRIMARY KEY,
+  phone_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
+);
 CREATE TABLE users (
   id BIGSERIAL PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
@@ -94,7 +106,7 @@ CREATE TABLE sessions (               -- one row per login
 AutoMigrate only adds tables/columns/indexes; it never drops or alters existing columns. Adopt a versioned migration tool before changing the schema in production.
 
 ## API
-"Login" = `Authorization: Bearer <token>` from `POST /auth/google`, `/auth/register` or `/auth/login`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/status`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
+"Login" = `Authorization: Bearer <token>` from `POST /auth/google`, `/auth/register` or `/auth/login`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/status`, `/notification-options`, `/machines/{id}/push`, `/machines/{id}/sms`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
@@ -118,6 +130,9 @@ AutoMigrate only adds tables/columns/indexes; it never drops or alters existing 
 | `PATCH /machines/{id}/status` (login) | `{status}` | 200 machine | 404, 422 |
 | `POST /machines/{id}/start` | | 200 machine (`in_use`, `in_use_until` set) | 404, 409 not `available` |
 | `GET /machines/{id}/status` | | 200 `{name, status, seconds_left}` (public, for the scan page) | 404 |
+| `GET /notification-options` | | 200 `{push_key, sms}` | |
+| `POST /machines/{id}/sms` | `{phone}` (international) | 204 | 404, 409, 422, 429 daily limit, 503 |
+| `POST /machines/{id}/push` | `{endpoint,p256dh,auth}` | 204 | 404, 409 no running cycle or already subscribed, 422, 503 |
 | `GET /machines/{id}/qr.png` | | 200 PNG | 404 |
 | `GET /healthz` | | 200 `{"status":"ok"}` | 503 |
 | `GET /docs` | | Swagger UI | |
@@ -129,10 +144,15 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 
 ### QR scan flow
 1. `GET /machines/{id}/qr.png` encodes `PUBLIC_URL/?scan={id}` (the UI, not the API: a scan is a browser GET, and a GET must not change state).
-2. The UI sees `?scan=` and shows a customer page driven by the public `GET /machines/{id}/status` (polled every 5 s, and when the phone is unlocked again): a "Start" button when the machine is `available`; clicking it calls `POST /machines/{id}/start` (nothing is sent just by opening the page). While `in_use` it shows a countdown (the API returns `seconds_left`, so the phone's clock does not matter; the page ticks locally between polls) and a progress bar. When the cycle started from this page ends, it shows "done", vibrates (if supported), changes the tab title and stops polling (reloading the page forgets that it started the cycle). A second person scanning a running machine sees the same countdown, then the "Start" button. This only works while the page is open: notifying a closed page needs Web Push (not built yet).
+2. The UI sees `?scan=` and shows a customer page driven by the public `GET /machines/{id}/status` (polled every 5 s, and when the phone is unlocked again): a "Start" button when the machine is `available`; clicking it calls `POST /machines/{id}/start` (nothing is sent just by opening the page). While `in_use` it shows a countdown (the API returns `seconds_left`, so the phone's clock does not matter; the page ticks locally between polls) and a progress bar. When the cycle started from this page ends, it shows "done", vibrates (if supported), changes the tab title and stops polling (reloading the page forgets that it started the cycle). A second person scanning a running machine sees the same countdown, then the "Start" button. The alarm (three beeps, prepared by the Start or Notify tap) and the "done" screen only work while the page is open; for a locked or closed phone there is Web Push (below).
 3. `start` is one atomic `UPDATE ... WHERE status='available'`: `available` -> `in_use`, `in_use_until = now + the laundromat's cycle_seconds`, and a `usages` row is inserted in the same transaction. Busy or `out_of_service` machines give 409.
 4. `releaseLoop` (goroutine in `main.go`, every 1 s) sets `in_use` machines with `in_use_until <= now` back to `available`. State is in the DB, so restarts just catch up. A manual `PATCH /status` clears `in_use_until`, so a machine an operator sets to `in_use` is never auto-released.
 5. The admin pages poll every 2 s to show scans and releases.
+- Notification (Web Push): while a timed cycle runs, "Notify me when it's done" subscribes the browser (service worker `ui/public/sw.js`) and sends the subscription to `POST /machines/{id}/push`. `releaseLoop` deletes it when it frees the machine and sends the message through `internal/push`, without retry. Starting a machine or changing its status by hand deletes a leftover one.
+  - One subscription per cycle, first come first served: customers are anonymous, so the API cannot tell who started the machine.
+  - The API only posts to the known browser push services, never to an arbitrary URL.
+  - Needs VAPID keys (README) and HTTPS (or `localhost`). On iPhone it works only for a page added to the home screen (`manifest.webmanifest`, iOS 16.4+).
+- SMS: the scan page offers "Notification" or "SMS" (only what `GET /notification-options` says is configured). `POST /machines/{id}/sms` stores the number in the same one-per-cycle row; `releaseLoop` sends it through `internal/sms` (Twilio HTTP API, no SDK). The number is deleted when the cycle ends. Because anyone can type any number, there are at most 3 SMS a day per number and 100 in total (`sms_logs`, numbers hashed). Numbers are not verified: add a confirmation code or captcha before going public.
 - Starting a machine is public (customers have no account): anyone who knows a machine id can start it. A per-machine token in the QR URL is the fix if needed.
 - Phones cannot reach `localhost`: set `PUBLIC_URL` to the PC's LAN address (`PUBLIC_URL=http://192.168.x.x:5173 docker compose up -d api`) and use the same Wi-Fi.
 
@@ -164,7 +184,7 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 - Every DB call uses `r.Context()` and a query timeout. Queries are parameterized.
 - GORM is opened with `TranslateError: true`: `gorm.ErrDuplicatedKey` → 409, `gorm.ErrForeignKeyViolated` / `gorm.ErrRecordNotFound` → 404.
 - `http.Server` has Read/Write/Idle timeouts. `main` handles SIGINT/SIGTERM with `server.Shutdown`.
-- Config from env: `PORT` (default 8080), `DATABASE_URL`, `PUBLIC_URL` (default `http://localhost:5173`), `CYCLE_SECONDS` (default 10): the cycle length given to a new laundromat that does not specify one. The real value lives on each laundromat (`cycle_seconds`).
+- Config from env: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (SMS off without them), `SMS_LOG_ONLY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (both empty = notifications off), `VAPID_SUBJECT` (contact email or `https:` URL, no `mailto:`), `PORT` (default 8080), `DATABASE_URL`, `PUBLIC_URL` (default `http://localhost:5173`), `CYCLE_SECONDS` (default 10): the cycle length given to a new laundromat that does not specify one. The real value lives on each laundromat (`cycle_seconds`).
 
 ## Testing
 `make test` recreates a `washer_test` database in the compose Postgres and runs `go test ./...` (stdlib `testing` only).

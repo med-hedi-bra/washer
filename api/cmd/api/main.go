@@ -13,7 +13,10 @@ import (
 
 	"washer-api/internal/config"
 	"washer-api/internal/handler"
+	"washer-api/internal/model"
+	"washer-api/internal/push"
 	"washer-api/internal/repository"
+	"washer-api/internal/sms"
 )
 
 func main() {
@@ -30,9 +33,13 @@ func main() {
 		slog.Warn("GOOGLE_CLIENT_ID is not set: Google login is disabled")
 	}
 
+	if !cfg.Push.Enabled() {
+		slog.Warn("VAPID keys are not set: push notifications are disabled")
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           handler.New(db, cfg.PublicURL, cfg.Cycle, cfg.GoogleClientID, cfg.SMTP),
+		Handler:           handler.New(db, cfg.PublicURL, cfg.Cycle, cfg.GoogleClientID, cfg.SMTP, cfg.Push, cfg.SMS),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -42,7 +49,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	go releaseLoop(ctx, db)
+	go releaseLoop(ctx, db, cfg.Push, cfg.SMS)
 
 	go func() {
 		slog.Info("listening", "addr", srv.Addr)
@@ -73,9 +80,10 @@ func openWithRetry(dsn string, attempts int, wait time.Duration) (*repository.DB
 	return nil, err
 }
 
-// releaseLoop frees machines whose cycle is over, once per second until ctx is cancelled.
+// releaseLoop frees machines whose cycle is over, once per second until ctx is cancelled,
+// and notifies the customers who asked for it.
 // The state lives in the DB (in_use_until), so a restart just catches up on the next tick.
-func releaseLoop(ctx context.Context, db *repository.DB) {
+func releaseLoop(ctx context.Context, db *repository.DB, pusher push.Sender, texter sms.Sender) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
@@ -83,11 +91,30 @@ func releaseLoop(ctx context.Context, db *repository.DB) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if n, err := db.ReleaseExpired(ctx); err != nil {
+			n, subs, err := db.ReleaseExpired(ctx)
+			if err != nil {
 				slog.Error("release expired", "err", err)
-			} else if n > 0 {
+				continue
+			}
+			if n > 0 {
 				slog.Info("machines released", "count", n)
 			}
+			for _, sub := range subs {
+				go notify(pusher, texter, sub) // a slow push or SMS service must not delay the next releases
+			}
 		}
+	}
+}
+
+// notify is best effort: a failed notification is logged, not retried.
+func notify(pusher push.Sender, texter sms.Sender, sub model.PushSubscription) {
+	var err error
+	if sub.Phone != "" {
+		err = texter.Send(sub.Phone, "Washer: "+sub.MachineName+" is done. Your laundry is ready.")
+	} else {
+		err = pusher.Send(sub)
+	}
+	if err != nil {
+		slog.Warn("notification", "machine", sub.MachineID, "err", err)
 	}
 }

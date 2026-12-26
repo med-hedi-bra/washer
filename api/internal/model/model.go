@@ -1,7 +1,10 @@
 package model
 
 import (
+	"encoding/base64"
 	"net/mail"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -85,7 +88,8 @@ type Machine struct {
 	InUseUntil      *time.Time  `json:"in_use_until"` // set by /start; the auto-release job frees the machine after it
 	CreatedAt       time.Time   `json:"created_at"`
 
-	Usages []Usage `json:"-" gorm:"constraint:OnDelete:CASCADE"`
+	Usages            []Usage            `json:"-" gorm:"constraint:OnDelete:CASCADE"`
+	PushSubscriptions []PushSubscription `json:"-" gorm:"constraint:OnDelete:CASCADE"`
 }
 
 type NewMachine struct {
@@ -169,4 +173,64 @@ type Usage struct {
 	PriceCents      int       `json:"price_cents" gorm:"not null"`
 
 	MachineName string `json:"machine_name" gorm:"->;-:migration"` // read-only: filled by the history query (join), not a column
+}
+
+// PushSubscription is who to notify when a machine's running cycle ends: a browser (Web Push) or a
+// phone number (SMS). One per machine: the first who asks gets it. The row is deleted when the cycle is over.
+type PushSubscription struct {
+	MachineID int64  `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	Endpoint  string `json:"endpoint" gorm:"not null"`
+	P256dh    string `json:"p256dh" gorm:"not null"` // the browser's keys, to encrypt the message
+	Auth      string `json:"auth" gorm:"not null"`
+	Phone     string `json:"-" gorm:"not null;default:''"` // set for SMS, the fields above are then empty
+
+	MachineName string `json:"-" gorm:"->;-:migration"` // not a column: filled on release for the message
+}
+
+// SMSLog is one SMS asked for, kept a day to limit how many can be sent. The number is only stored hashed.
+type SMSLog struct {
+	ID        int64     `gorm:"primaryKey"`
+	PhoneHash string    `gorm:"not null;index"`
+	CreatedAt time.Time `gorm:"not null;index"`
+}
+
+var phonePattern = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`) // international format (E.164)
+
+// NormalizePhone removes the usual separators: "+33 6 12-34.56 78" -> "+33612345678".
+func NormalizePhone(phone string) (string, bool) {
+	phone = strings.NewReplacer(" ", "", "-", "", ".", "").Replace(phone)
+	return phone, phonePattern.MatchString(phone)
+}
+
+// The API posts to the endpoint a customer sends, so only the browsers' push services are accepted.
+var pushHosts = []string{"fcm.googleapis.com", ".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com"}
+
+func isPushEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.User != nil || len(endpoint) > 2000 {
+		return false
+	}
+	for _, h := range pushHosts {
+		// A leading dot means "any subdomain of".
+		if u.Host == h || (strings.HasPrefix(h, ".") && strings.HasSuffix(u.Host, h)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isKey reports whether s is n bytes in unpadded base64url, the way browsers send their keys.
+func isKey(s string, n int) bool {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	return err == nil && len(b) == n
+}
+
+func (p *PushSubscription) Validate() string {
+	if !isPushEndpoint(p.Endpoint) {
+		return "endpoint is not a supported push service"
+	}
+	if !isKey(p.P256dh, 65) || !isKey(p.Auth, 16) {
+		return "invalid subscription keys"
+	}
+	return ""
 }

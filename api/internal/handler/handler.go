@@ -15,7 +15,9 @@ import (
 	"washer-api/internal/docs"
 	"washer-api/internal/mailer"
 	"washer-api/internal/model"
+	"washer-api/internal/push"
 	"washer-api/internal/repository"
+	"washer-api/internal/sms"
 )
 
 type Handler struct {
@@ -25,11 +27,13 @@ type Handler struct {
 
 	googleClientID string // accepted audience of Google ID tokens
 	mailer         mailer.Mailer
+	push           push.Sender
+	sms            sms.Sender
 }
 
 // New returns the fully wired http.Handler (routes + middleware).
-func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID string, m mailer.Mailer) http.Handler {
-	h := &Handler{s: s, publicURL: strings.TrimRight(publicURL, "/"), cycle: cycle, googleClientID: googleClientID, mailer: m}
+func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID string, m mailer.Mailer, p push.Sender, t sms.Sender) http.Handler {
+	h := &Handler{s: s, publicURL: strings.TrimRight(publicURL, "/"), cycle: cycle, googleClientID: googleClientID, mailer: m, push: p, sms: t}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /openapi.yaml", docs.Spec)
@@ -56,6 +60,9 @@ func New(s *repository.DB, publicURL string, cycle time.Duration, googleClientID
 	mux.HandleFunc("POST /machines/{id}/start", h.startMachine)
 	mux.HandleFunc("GET /machines/{id}/status", h.machineStatus) // the scan page polls it for the countdown
 	mux.HandleFunc("GET /machines/{id}/qr.png", h.machineQR)     // opened as a plain link, so it cannot send a token
+	mux.HandleFunc("GET /notification-options", h.notificationOptions)
+	mux.HandleFunc("POST /machines/{id}/sms", h.subscribeSMS)
+	mux.HandleFunc("POST /machines/{id}/push", h.subscribePush)
 	return cors(recoverer(logger(mux)))
 }
 
@@ -316,6 +323,82 @@ func (h *Handler) machineStatus(w http.ResponseWriter, r *http.Request) {
 		secondsLeft = max(0, int(math.Ceil(time.Until(*m.InUseUntil).Seconds())))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": m.Name, "status": m.Status, "seconds_left": secondsLeft})
+}
+
+// notificationOptions is public: what the scan page can offer.
+func (h *Handler) notificationOptions(w http.ResponseWriter, r *http.Request) {
+	key := "" // no Web Push
+	if h.push.Enabled() {
+		key = h.push.PublicKey // the browser needs it to subscribe
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"push_key": key, "sms": h.sms.Enabled()})
+}
+
+// subscribePush is public (customers have no account): notify this browser when the cycle ends.
+func (h *Handler) subscribePush(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if !h.push.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "notifications are not configured")
+		return
+	}
+	var in model.PushSubscription
+	if !decode(w, r, &in) {
+		return
+	}
+	if msg := in.Validate(); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	h.subscribe(w, r, id, in)
+}
+
+// subscribeSMS is public too: text this number when the cycle ends.
+func (h *Handler) subscribeSMS(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if !h.sms.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "SMS are not configured")
+		return
+	}
+	var in struct {
+		Phone string `json:"phone"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	phone, valid := model.NormalizePhone(in.Phone)
+	if !valid {
+		writeError(w, http.StatusUnprocessableEntity, "phone must be in international format, like +33612345678")
+		return
+	}
+	h.subscribe(w, r, id, model.PushSubscription{Phone: phone})
+}
+
+// subscribe saves who to notify at the end of the machine's cycle, by push or by SMS.
+func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request, id int64, s model.PushSubscription) {
+	if _, err := h.s.GetMachine(r.Context(), id); err != nil { // 404 for unknown machine
+		fail(w, err)
+		return
+	}
+	s.MachineID = id
+	err := h.s.SavePushSubscription(r.Context(), s)
+	switch {
+	case errors.Is(err, repository.ErrNotRunning):
+		writeError(w, http.StatusConflict, "machine is not running a cycle")
+	case errors.Is(err, repository.ErrDuplicate):
+		writeError(w, http.StatusConflict, "someone else is already being notified for this cycle")
+	case errors.Is(err, repository.ErrTooMany):
+		writeError(w, http.StatusTooManyRequests, "SMS limit reached for today")
+	case err != nil:
+		fail(w, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // machineQR returns a PNG QR code of the scan page URL for this machine.

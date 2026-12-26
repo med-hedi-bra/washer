@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -17,6 +19,8 @@ var (
 	ErrNotFound     = errors.New("not found")
 	ErrDuplicate    = errors.New("duplicate")
 	ErrNotAvailable = errors.New("machine not available") // start requested but status is not `available`
+	ErrNotRunning   = errors.New("no running cycle")      // nothing to be notified about
+	ErrTooMany      = errors.New("too many SMS")          // daily limit reached
 )
 
 const queryTimeout = 5 * time.Second
@@ -32,7 +36,7 @@ func Open(dsn string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}, &model.User{}, &model.Session{}, &model.Usage{}, &model.PasswordReset{}); err != nil {
+	if err := g.AutoMigrate(&model.Laundromat{}, &model.Machine{}, &model.User{}, &model.Session{}, &model.Usage{}, &model.PasswordReset{}, &model.PushSubscription{}, &model.SMSLog{}); err != nil {
 		return nil, err
 	}
 	return &DB{db: g}, nil
@@ -195,13 +199,20 @@ func (d *DB) UpdateMachine(ctx context.Context, id int64, n model.NewMachine) (m
 func (d *DB) UpdateMachineStatus(ctx context.Context, id int64, s model.Status) (model.Machine, error) {
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
-	res := tx.Model(&model.Machine{}).Where("id = ?", id).
-		Updates(map[string]any{"status": s, "status_updated_at": time.Now(), "in_use_until": nil})
-	if res.Error != nil {
-		return model.Machine{}, mapErr(res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return model.Machine{}, ErrNotFound
+	err := tx.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.Machine{}).Where("id = ?", id).
+			Updates(map[string]any{"status": s, "status_updated_at": time.Now(), "in_use_until": nil})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		// The cycle was stopped by hand: nobody should be told it is done.
+		return tx.Delete(&model.PushSubscription{}, "machine_id = ?", id).Error
+	})
+	if err != nil {
+		return model.Machine{}, mapErr(err)
 	}
 	return d.GetMachine(ctx, id)
 }
@@ -233,6 +244,9 @@ func (d *DB) StartMachine(ctx context.Context, id int64) (model.Machine, error) 
 			return res.Error
 		}
 		started = true
+		if err := tx.Delete(&model.PushSubscription{}, "machine_id = ?", id).Error; err != nil {
+			return err
+		}
 		return tx.Create(&model.Usage{
 			MachineID: id, LaundromatID: l.ID, StartedAt: now,
 			DurationSeconds: l.CycleSeconds, PriceCents: l.PriceCents,
@@ -270,14 +284,102 @@ func (d *DB) UsageLast24h(ctx context.Context, laundromatID int64) (cycles, reve
 	return cycles, revenueCents, mapErr(err)
 }
 
-// ReleaseExpired sets machines whose cycle is over back to `available`. Returns how many.
-func (d *DB) ReleaseExpired(ctx context.Context) (int64, error) {
+// SavePushSubscription asks for a notification at the end of the machine's running cycle.
+// ErrNotRunning without a timed cycle, ErrDuplicate if someone else asked first,
+// ErrTooMany if it is an SMS over the daily limits.
+func (d *DB) SavePushSubscription(ctx context.Context, p model.PushSubscription) error {
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
-	now := time.Now()
-	res := tx.Model(&model.Machine{}).Where("status = ? AND in_use_until <= ?", model.StatusInUse, now).
-		Updates(map[string]any{"status": model.StatusAvailable, "status_updated_at": now, "in_use_until": nil})
-	return res.RowsAffected, mapErr(res.Error)
+	err := tx.Transaction(func(tx *gorm.DB) error {
+		// Lock the machine so the cycle cannot be released while the subscription is being saved.
+		var m model.Machine
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("status = ? AND in_use_until IS NOT NULL", model.StatusInUse).First(&m, p.MachineID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotRunning
+		}
+		if err != nil {
+			return err
+		}
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 1 {
+			if p.Phone == "" {
+				return nil
+			}
+			return countSMS(tx, p.Phone) // over the limit: the transaction undoes the subscription
+		}
+		// The machine already has one: fine if it is the same customer asking again.
+		err = tx.First(&model.PushSubscription{}, "machine_id = ? AND endpoint = ? AND phone = ?", p.MachineID, p.Endpoint, p.Phone).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrDuplicate
+		}
+		return err
+	})
+	return mapErr(err)
+}
+
+// Anyone can start a cycle and type any number, so SMS (which cost money) are limited.
+const (
+	smsPerPhonePerDay = 3
+	smsPerDay         = 100
+)
+
+// countSMS records one SMS to phone, or returns ErrTooMany.
+func countSMS(tx *gorm.DB, phone string) error {
+	if err := tx.Delete(&model.SMSLog{}, "created_at < ?", time.Now().Add(-24*time.Hour)).Error; err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(phone))
+	hash := hex.EncodeToString(sum[:])
+	var total, forPhone int64
+	if err := tx.Model(&model.SMSLog{}).Count(&total).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.SMSLog{}).Where("phone_hash = ?", hash).Count(&forPhone).Error; err != nil {
+		return err
+	}
+	if total >= smsPerDay || forPhone >= smsPerPhonePerDay {
+		return ErrTooMany
+	}
+	return tx.Create(&model.SMSLog{PhoneHash: hash}).Error
+}
+
+// ReleaseExpired sets machines whose cycle is over back to `available`. Returns how many, and the
+// subscriptions to notify (deleted here, so each cycle is announced at most once).
+func (d *DB) ReleaseExpired(ctx context.Context) (int, []model.PushSubscription, error) {
+	tx, cancel := d.ctx(ctx)
+	defer cancel()
+	var machines []model.Machine
+	var subs []model.PushSubscription
+	err := tx.Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		err := tx.Model(&machines).Clauses(clause.Returning{}).
+			Where("status = ? AND in_use_until <= ?", model.StatusInUse, now).
+			Updates(map[string]any{"status": model.StatusAvailable, "status_updated_at": now, "in_use_until": nil}).Error
+		if err != nil || len(machines) == 0 {
+			return err
+		}
+		names := map[int64]string{}
+		ids := []int64{}
+		for _, m := range machines {
+			names[m.ID] = m.Name
+			ids = append(ids, m.ID)
+		}
+		if err := tx.Clauses(clause.Returning{}).Where("machine_id IN ?", ids).Delete(&subs).Error; err != nil {
+			return err
+		}
+		for i := range subs {
+			subs[i].MachineName = names[subs[i].MachineID]
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, nil, mapErr(err)
+	}
+	return len(machines), subs, nil
 }
 
 // UpsertUser creates the user on first login, or refreshes the name on later ones.

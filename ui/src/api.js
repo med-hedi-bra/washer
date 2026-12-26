@@ -57,6 +57,11 @@ export const api = {
     request(`/machines/${machineId}`, { method: 'PUT', body: JSON.stringify(body) }),
   machineStatus: (machineId) => request(`/machines/${machineId}/status`), // public: used by the scan page
   startMachine: (machineId) => request(`/machines/${machineId}/start`, { method: 'POST' }),
+  notificationOptions: () => request('/notification-options'), // public, like the two above
+  subscribePush: (machineId, body) =>
+    request(`/machines/${machineId}/push`, { method: 'POST', body: JSON.stringify(body) }),
+  subscribeSms: (machineId, phone) =>
+    request(`/machines/${machineId}/sms`, { method: 'POST', body: JSON.stringify({ phone }) }),
   setStatus: (machineId, status) =>
     request(`/machines/${machineId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 }

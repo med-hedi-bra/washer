@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"washer-api/internal/mailer"
+	"washer-api/internal/push"
+	"washer-api/internal/sms"
 )
 
 type Config struct {
@@ -17,6 +19,8 @@ type Config struct {
 	GoogleClientID string // OAuth "Web application" client ID; the Google ID token must be issued for it
 
 	SMTP mailer.Mailer // where password reset emails are sent from
+	Push push.Sender   // "your machine is done" notifications; off without VAPID keys
+	SMS  sms.Sender    // the same by text message; off without Twilio credentials
 }
 
 func Load() Config {
@@ -31,6 +35,20 @@ func Load() Config {
 		Cycle:       time.Duration(secs) * time.Second,
 
 		GoogleClientID: os.Getenv("GOOGLE_CLIENT_ID"),
+
+		Push: push.Sender{
+			PublicKey:  os.Getenv("VAPID_PUBLIC_KEY"),
+			PrivateKey: os.Getenv("VAPID_PRIVATE_KEY"),
+			Subject:    getenv("VAPID_SUBJECT", "no-reply@washer.local"),
+		},
+
+		SMS: sms.Sender{
+			AccountSID: os.Getenv("TWILIO_ACCOUNT_SID"),
+			AuthToken:  os.Getenv("TWILIO_AUTH_TOKEN"),
+			From:       os.Getenv("TWILIO_FROM"),
+			LogOnly:    os.Getenv("SMS_LOG_ONLY") == "true",
+			BaseURL:    "https://api.twilio.com",
+		},
 
 		SMTP: mailer.Mailer{
 			Addr:     getenv("SMTP_ADDR", "localhost:1025"),

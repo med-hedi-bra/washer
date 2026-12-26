@@ -449,6 +449,69 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /notification-options:
+    get:
+      tags: [machines]
+      summary: How a customer can be notified
+      responses:
+        "200":
+          description: Options
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  push_key: { type: string, description: VAPID public key, empty when Web Push is off }
+                  sms: { type: boolean }
+  /machines/{id}/sms:
+    parameters:
+      - $ref: "#/components/parameters/id"
+    post:
+      tags: [machines]
+      summary: Text this number when the running cycle ends
+      description: No login needed. Shares the one-per-cycle rule of /push. Limited to 3 SMS a day per number and 100 in total.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string, example: "+33612345678" }
+      responses:
+        "204": { description: Subscribed }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /machines/{id}/push:
+    parameters:
+      - $ref: "#/components/parameters/id"
+    post:
+      tags: [machines]
+      summary: Notify this browser when the running cycle ends (Web Push)
+      description: No login needed. One subscription per cycle, the first browser to ask gets it. 409 if the machine is not running a timed cycle or another browser asked first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, p256dh, auth]
+              properties:
+                endpoint: { type: string, description: URL of a known browser push service }
+                p256dh: { type: string, description: base64url, 65 bytes }
+                auth: { type: string, description: base64url, 16 bytes }
+      responses:
+        "204": { description: Subscribed }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:

@@ -285,6 +285,35 @@ function formatClock(seconds) {
   return h ? `${h}:${pad(m)}:${pad(seconds % 60)}` : `${pad(m)}:${pad(seconds % 60)}`
 }
 
+// Web Push needs HTTPS (or localhost) and, on iPhone, the page to be opened from the home screen.
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+
+const needsHomeScreen = () =>
+  window.isSecureContext && /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone
+
+// Asks for permission, subscribes this browser and tells the API which machine it is waiting for.
+async function subscribeToPush(machineId, key) {
+  if ((await Notification.requestPermission()) !== 'granted') {
+    throw new Error('Notifications are blocked: allow them in your browser settings.')
+  }
+  await navigator.serviceWorker.register('/sw.js')
+  const registration = await navigator.serviceWorker.ready
+  const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+  const { endpoint, keys } = subscription.toJSON()
+  await api.subscribePush(machineId, { endpoint, p256dh: keys.p256dh, auth: keys.auth })
+}
+
+// Three short beeps.
+function beep(audio) {
+  for (let i = 0; i < 3; i++) {
+    const tone = audio.createOscillator()
+    tone.frequency.value = 880
+    tone.connect(audio.destination)
+    tone.start(audio.currentTime + i * 0.5)
+    tone.stop(audio.currentTime + i * 0.5 + 0.3)
+  }
+}
+
 // Customer page (opened by scanning a QR code). Everything shown comes from the machine's public
 // status, polled every few seconds: a Start button, a countdown while it runs, and "done" at the end.
 function ScanPage({ machineId }) {
@@ -296,6 +325,37 @@ function ScanPage({ machineId }) {
   const [now, setNow] = useState(Date.now())
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
+  const [options, setOptions] = useState({ push_key: '', sms: false }) // what the API can send
+  const [channel, setChannel] = useState('push') // 'push' or 'sms', when both are possible
+  const [phone, setPhone] = useState('')
+  const [notify, setNotify] = useState('') // '', 'asking', then the channel chosen: 'push' or 'sms'
+  const [notifyError, setNotifyError] = useState('') // kept apart: every poll clears `error`
+  const audio = useRef(null) // for the alarm
+
+  useEffect(() => {
+    api.notificationOptions().then(setOptions).catch(() => {})
+  }, [])
+
+  // Browsers only play sound after a tap, so the alarm is prepared by the Start and Notify buttons.
+  function unlockAlarm() {
+    audio.current ??= new AudioContext()
+    audio.current.resume()
+  }
+
+  async function notifyMe(via) {
+    unlockAlarm()
+    setNotify('asking')
+    setNotifyError('')
+    try {
+      if (via === 'sms') await api.subscribeSms(machineId, phone)
+      else await subscribeToPush(machineId, options.push_key)
+      setNotify(via)
+      setStartedHere(true) // asking to be told means the cycle is yours (also after a reload)
+    } catch (e) {
+      setNotify('')
+      setNotifyError(e.message)
+    }
+  }
 
   async function refresh() {
     try {
@@ -313,6 +373,7 @@ function ScanPage({ machineId }) {
   }
 
   async function start() {
+    unlockAlarm()
     setStarting(true)
     setError('')
     try {
@@ -341,6 +402,8 @@ function ScanPage({ machineId }) {
   }, [done])
 
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000))
+  const pushPossible = options.push_key !== '' && canPush()
+  const via = pushPossible && options.sms ? channel : options.sms ? 'sms' : 'push'
 
   useEffect(() => {
     if (left === 0 && info?.status === 'in_use') refresh() // the countdown ended: do not wait for the next poll
@@ -349,6 +412,7 @@ function ScanPage({ machineId }) {
   useEffect(() => {
     if (!done) return
     navigator.vibrate?.([300, 150, 300]) // phones that support it
+    if (audio.current) beep(audio.current)
     document.title = 'Done! - Washer'
   }, [done])
 
@@ -372,9 +436,46 @@ function ScanPage({ machineId }) {
             <h2>{info.name} is running</h2>
             <div className="countdown">{formatClock(left)}</div>
             <div className="progress"><div style={{ width: `${total ? 100 - (left / total) * 100 : 0}%` }} /></div>
-            <p className="muted">
-              {startedHere ? 'Keep this page open: it tells you when the cycle is over.' : 'You can start it when this cycle ends.'}
-            </p>
+            {notify === 'push' && <p className="notice success">We'll notify you when it's done. You can close this page.</p>}
+            {notify === 'sms' && <p className="notice success">We'll text {phone} when it's done. You can close this page.</p>}
+            {(notify === '' || notify === 'asking') && (
+              <>
+                <p className="muted">
+                  {startedHere ? 'Keep this page open: it tells you when the cycle is over.' : 'You can start it when this cycle ends.'}
+                </p>
+                {/* left is 0 for a machine set in_use by hand: it has no end to announce */}
+                {left > 0 && (pushPossible || options.sms) && (
+                  <>
+                    {pushPossible && options.sms && (
+                      <div className="segmented" role="group" aria-label="How to be notified">
+                        <button className={via === 'push' ? 'active' : ''} aria-pressed={via === 'push'} onClick={() => setChannel('push')}>
+                          Notification
+                        </button>
+                        <button className={via === 'sms' ? 'active' : ''} aria-pressed={via === 'sms'} onClick={() => setChannel('sms')}>
+                          SMS
+                        </button>
+                      </div>
+                    )}
+                    <form onSubmit={(e) => { e.preventDefault(); notifyMe(via) }}>
+                      {via === 'sms' && (
+                        <label className="field">
+                          <span>Phone number</span>
+                          <input type="tel" autoComplete="tel" placeholder="+33 6 12 34 56 78" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+                          <small className="hint">With the country code. Only used for this cycle.</small>
+                        </label>
+                      )}
+                      <button className="btn big" disabled={notify === 'asking'}>
+                        {via === 'sms' ? "Text me when it's done" : "Notify me when it's done"}
+                      </button>
+                    </form>
+                  </>
+                )}
+                {options.push_key && needsHomeScreen() && (
+                  <p className="muted">To get a notification on iPhone: tap Share, then "Add to Home Screen", and open Washer from there.</p>
+                )}
+                {notifyError && <p className="notice error">{notifyError}</p>}
+              </>
+            )}
           </>
         )}
 
