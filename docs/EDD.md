@@ -167,15 +167,16 @@ Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updat
 - Config from env: `PORT` (default 8080), `DATABASE_URL`, `PUBLIC_URL` (default `http://localhost:5173`), `CYCLE_SECONDS` (default 10): the cycle length given to a new laundromat that does not specify one. The real value lives on each laundromat (`cycle_seconds`).
 
 ## Testing
-**TODO: tests are intentionally omitted for now (learning phase) and must be implemented later.** Planned:
-- Unit: validation in `model`; handlers via `httptest`. This will need a `Store` interface in `handler` (so a fake can replace `*repository.DB`) or a real test DB.
-- Integration: repository layer against real Postgres (compose DB, `TEST_DATABASE_URL`).
-- Add a `make test` target (`docker compose run --rm api-dev go test ./...`).
+`make test` recreates a `washer_test` database in the compose Postgres and runs `go test ./...` (stdlib `testing` only).
+- `model/model_test.go`: validation.
+- `handler/handler_test.go`: real routes through `httptest` against that database: login/logout, ownership (404), starting a machine. Skipped without `TEST_DATABASE_URL`.
+
+Not covered yet: update routes, stats, password reset, Google login, auto-release, the UI.
 
 ## Status
 - Done: api (all v1 endpoints), GORM, OpenAPI + Swagger UI, Docker setup, `api/` + `ui/` split.
 - UI done: Google / email login screens; app shell with a sidebar (laundromat switcher, navigation, account, theme toggle) and four pages kept in React state (no router): Overview (24 h revenue and cycles, occupancy, out-of-service count, cycles-per-hour bar chart, recent activity, live machine tiles), Machines (search, status filter, status dropdown, inline edit, printable QR label), History (latest cycles), Settings (laundromat details, cycle and price, delete with confirmation). Onboarding and empty states, success/error toasts, mobile layout, dark mode (saved in `localStorage` as `washer_theme`, defaults to the system setting, applied by an inline script in `index.html` before first paint); customer scan page (`/?scan=ID`) with a Start button. Plain CSS (`styles.css`: light tokens in `:root`, dark overrides in `[data-theme='dark']`), no UI or chart libraries. Machines are fetched whole every 2 s and filtered client-side; usages refresh every 5 s. The hourly chart is computed in the browser from the latest 100 usages (and says so when that is not the whole day).
-- Not started: all automated tests (see Testing), UI production build.
+- Basic API tests (see Testing). Not started: UI tests, UI production build.
 
 ## Verification
 1. `make up`, then `make vet`.
