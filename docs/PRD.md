@@ -56,4 +56,4 @@ Admins sign in with Google or with an email and password to manage laundromats a
 ## Success criteria
 All endpoints work end-to-end against a real Postgres. `docker compose up` gives a running API.
 
-> **TODO:** automated tests are deferred; implement them later (see `EDD.md` > Testing).
+> Basic API tests exist; broader coverage is still to do (see `EDD.md` > Testing).

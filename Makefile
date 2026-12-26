@@ -1,4 +1,4 @@
-.PHONY: up down logs build vet reset seed
+.PHONY: up down logs build vet test reset seed
 
 up:       ## build and start db + api in Docker
 	docker compose up -d --build
@@ -20,3 +20,8 @@ build:
 
 vet:
 	docker compose run --rm api-dev go vet ./...
+
+test:     ## run the Go tests against a fresh washer_test database (your data is not touched)
+	docker compose up -d --wait db
+	docker compose exec -T db psql -U washer -q -c 'DROP DATABASE IF EXISTS washer_test WITH (FORCE)' -c 'CREATE DATABASE washer_test'
+	docker compose run --rm -e TEST_DATABASE_URL='postgres://washer:washer@db:5432/washer_test?sslmode=disable' api-dev go test ./...

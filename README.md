@@ -58,4 +58,4 @@ All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-passwo
     GET    /healthz
     GET    /docs          Swagger UI (spec at /openapi.yaml)
 
-Design: `docs/PRD.md`, `docs/EDD.md`. Dashboard metrics: `docs/STATS.md`. Note: automated tests are not written yet (TODO, see EDD).
+Design: `docs/PRD.md`, `docs/EDD.md`. Dashboard metrics: `docs/STATS.md`. Run the API tests with `make test`.

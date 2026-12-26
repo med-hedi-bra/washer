@@ -25,7 +25,7 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 - When adding or changing an endpoint, update `api/internal/docs/openapi.yaml` by hand and `docs/EDD.md`.
 
 ## Running (everything in Docker, nothing runs locally)
-- `make up` / `make down` / `make reset` (wipes DB) / `make logs` / `make vet` / `make seed EMAIL=you@gmail.com` (sample data for that user, `scripts/seed.sh`, idempotent) (needs `make`; otherwise use the `docker compose` commands in the Makefile).
+- `make up` / `make down` / `make reset` (wipes DB) / `make logs` / `make vet` / `make test` / `make seed EMAIL=you@gmail.com` (sample data for that user, `scripts/seed.sh`, idempotent) (needs `make`; otherwise use the `docker compose` commands in the Makefile).
 - UI at http://localhost:5173 (Vite dev server in Docker, live reload). The browser calls the API directly at `http://<page host>:8080` (`ui/src/api.js`, override with `VITE_API_URL`); no Vite proxy, so the API has a CORS middleware (`handler.go`).
 - pgAdmin at http://localhost:5050 to inspect the DB (no login in dev; the `washer (docker)` server is preconfigured from `pgadmin/servers.json`, password `washer`).
 - API at http://localhost:8080, Swagger UI at http://localhost:8080/docs.
@@ -35,4 +35,7 @@ Washer: laundromat management API (laundromats, machines, machine status). Learn
 - Configured in `.mcp.json` (remote server `https://api.githubcopilot.com/mcp/`). The token is not in the repo: `GITHUB_PERSONAL_ACCESS_TOKEN` is exported in `~/.bashrc`, so launch `claude` from a shell that loaded it.
 
 ## Tests
-No automated tests yet, on purpose. They are a TODO in `docs/EDD.md`. Do not add tests unless asked. Verify changes with `make vet` and curl against the running stack.
+- Every new feature or behavior change comes with tests, in the same change; a bug fix gets a test that would have caught it.
+- Pure logic (validation, parsing, helpers): unit test next to the code, no database. Routes (status codes, login, ownership): `api/internal/handler/handler_test.go`, against the real test database.
+- Keep them simple: stdlib `testing` only, table tests for several cases.
+- Run `make test` and `make vet` before saying the work is done, and curl the running stack. See `docs/EDD.md`, Testing. The UI has no test setup yet.
