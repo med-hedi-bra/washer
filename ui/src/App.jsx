@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, API_URL, clearSession, getSession, saveSession } from './api.js'
+import { api, clearSession, getSession, saveSession } from './api.js'
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID
 
@@ -28,8 +28,9 @@ export default function App() {
   }
 
   // A scanned QR code opens /?scan=<machine id>: show the customer page instead of the admin UI.
-  const scanId = new URLSearchParams(window.location.search).get('scan')
-  if (scanId) return <ScanPage machineId={scanId} />
+  const params = new URLSearchParams(window.location.search)
+  const scanId = params.get('scan')
+  if (scanId) return <ScanPage machineId={scanId} token={params.get('token') || ''} />
   return <AdminGate theme={theme} onToggleTheme={toggleTheme} />
 }
 
@@ -287,7 +288,7 @@ function formatClock(seconds) {
 
 // Customer page (opened by scanning a QR code). Everything shown comes from the machine's public
 // status, polled every few seconds: a Start button, a countdown while it runs, and "done" at the end.
-function ScanPage({ machineId }) {
+function ScanPage({ machineId, token }) {
   const [info, setInfo] = useState(null) // { name, status, seconds_left } from the API
   const [endsAt, setEndsAt] = useState(0) // browser time when the cycle ends (the countdown ticks locally)
   const [total, setTotal] = useState(0) // cycle length in seconds, for the progress bar
@@ -315,7 +316,7 @@ function ScanPage({ machineId }) {
     setStarting(true)
     setError('')
     try {
-      await api.startMachine(machineId)
+      await api.startMachine(machineId, token)
       await refresh()
     } catch (e) {
       setError(e.message)
@@ -677,7 +678,7 @@ function Workspace({ laundromat, page, onNavigate, run, reloadLaundromats }) {
         <Modal title={`QR code: ${qrMachine.name}`} onClose={() => setQrMachine(null)}>
           <div className="qr-label">
             <strong>{qrMachine.name}</strong>
-            <img src={`${API_URL}/machines/${qrMachine.id}/qr.png`} alt={`QR code of ${qrMachine.name}`} width="256" height="256" />
+            <QrImage machine={qrMachine} />
             <span>Scan to start · {laundromat.name}</span>
           </div>
           <p className="muted qr-help">Stick it on the machine. Customers scan it to start a cycle.</p>
@@ -688,6 +689,25 @@ function Workspace({ laundromat, page, onNavigate, run, reloadLaundromats }) {
       )}
     </>
   )
+}
+
+function QrImage({ machine }) {
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let objectUrl
+    api.qrCode(machine.id)
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob)
+        setUrl(objectUrl)
+      })
+      .catch((e) => setError(e.message))
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [machine.id])
+
+  if (error) return <p className="notice error">{error}</p>
+  return <img src={url || undefined} alt={`QR code of ${machine.name}`} width="256" height="256" />
 }
 
 function StatCard({ label, value, detail, tone, children }) {

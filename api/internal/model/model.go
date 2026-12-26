@@ -85,6 +85,10 @@ type Machine struct {
 	InUseUntil      *time.Time  `json:"in_use_until"` // set by /start; the auto-release job frees the machine after it
 	CreatedAt       time.Time   `json:"created_at"`
 
+	// Secret in the machine's QR code: only who can scan it can start the machine. Never in JSON.
+	// The database generates it, so AutoMigrate also gives one to machines that already exist.
+	QRToken string `json:"-" gorm:"not null;default:gen_random_uuid()"`
+
 	Usages []Usage `json:"-" gorm:"constraint:OnDelete:CASCADE"`
 }
 

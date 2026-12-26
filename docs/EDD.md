@@ -59,6 +59,7 @@ CREATE TABLE machines (
               CHECK (status IN ('available','in_use','out_of_service')),
   status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   in_use_until TIMESTAMPTZ,            -- set by /start, cleared on release or manual status change
+  qr_token    TEXT NOT NULL DEFAULT gen_random_uuid(),  -- secret in the QR URL, needed to start
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (laundromat_id, name)
 );
@@ -94,7 +95,7 @@ CREATE TABLE sessions (               -- one row per login
 AutoMigrate only adds tables/columns/indexes; it never drops or alters existing columns. Adopt a versioned migration tool before changing the schema in production.
 
 ## API
-"Login" = `Authorization: Bearer <token>` from `POST /auth/google`, `/auth/register` or `/auth/login`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/status`, `/machines/{id}/qr.png` (opened as a plain link, so it cannot send a header), `/healthz`, `/docs`, `/openapi.yaml`.
+"Login" = `Authorization: Bearer <token>` from `POST /auth/google`, `/auth/register` or `/auth/login`; without it you get 401. Login routes only see the caller's own laundromats and machines (404 for others'). Public: `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/status`, `/healthz`, `/docs`, `/openapi.yaml`.
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
@@ -116,9 +117,9 @@ AutoMigrate only adds tables/columns/indexes; it never drops or alters existing 
 | `GET /machines/{id}` (login) | | 200 machine | 404 |
 | `PUT /machines/{id}` (login) | `{name,type,capacity_kg?}` (full replace; status untouched) | 200 machine | 404, 409 duplicate name, 422 |
 | `PATCH /machines/{id}/status` (login) | `{status}` | 200 machine | 404, 422 |
-| `POST /machines/{id}/start` | | 200 machine (`in_use`, `in_use_until` set) | 404, 409 not `available` |
+| `POST /machines/{id}/start?token=` | | 200 machine (`in_use`, `in_use_until` set) | 404 unknown id or wrong token, 409 not `available` |
 | `GET /machines/{id}/status` | | 200 `{name, status, seconds_left}` (public, for the scan page) | 404 |
-| `GET /machines/{id}/qr.png` | | 200 PNG | 404 |
+| `GET /machines/{id}/qr.png` (login) | | 200 PNG | 401, 404 |
 | `GET /healthz` | | 200 `{"status":"ok"}` | 503 |
 | `GET /docs` | | Swagger UI | |
 | `GET /openapi.yaml` | | OpenAPI spec | |
@@ -128,18 +129,19 @@ Laundromat JSON: `{id, name, address, city, cycle_seconds, price_cents, created_
 Machine JSON: `{id, laundromat_id, name, type, capacity_kg, status, status_updated_at, in_use_until, created_at}`.
 
 ### QR scan flow
-1. `GET /machines/{id}/qr.png` encodes `PUBLIC_URL/?scan={id}` (the UI, not the API: a scan is a browser GET, and a GET must not change state).
-2. The UI sees `?scan=` and shows a customer page driven by the public `GET /machines/{id}/status` (polled every 5 s, and when the phone is unlocked again): a "Start" button when the machine is `available`; clicking it calls `POST /machines/{id}/start` (nothing is sent just by opening the page). While `in_use` it shows a countdown (the API returns `seconds_left`, so the phone's clock does not matter; the page ticks locally between polls) and a progress bar. When a machine it saw running becomes `available`, it shows "done", vibrates (if supported) and changes the tab title. A second person scanning a running machine sees the same countdown. This only works while the page is open: notifying a closed page needs Web Push (not built yet).
+1. `GET /machines/{id}/qr.png` (owner only; the UI fetches it with the session token and shows it as a blob) encodes `PUBLIC_URL/?scan={id}&token={qr_token}` (the UI, not the API: a scan is a browser GET, and a GET must not change state).
+2. The UI sees `?scan=` and shows a customer page driven by the public `GET /machines/{id}/status` (polled every 5 s, and when the phone is unlocked again): a "Start" button when the machine is `available`; clicking it calls `POST /machines/{id}/start?token=` with the token from the page's URL (nothing is sent just by opening the page). While `in_use` it shows a countdown (the API returns `seconds_left`, so the phone's clock does not matter; the page ticks locally between polls) and a progress bar. When a machine it saw running becomes `available`, it shows "done", vibrates (if supported) and changes the tab title. A second person scanning a running machine sees the same countdown. This only works while the page is open: notifying a closed page needs Web Push (not built yet).
 3. `start` is one atomic `UPDATE ... WHERE status='available'`: `available` -> `in_use`, `in_use_until = now + the laundromat's cycle_seconds`, and a `usages` row is inserted in the same transaction. Busy or `out_of_service` machines give 409.
 4. `releaseLoop` (goroutine in `main.go`, every 1 s) sets `in_use` machines with `in_use_until <= now` back to `available`. State is in the DB, so restarts just catch up. A manual `PATCH /status` clears `in_use_until`, so a machine an operator sets to `in_use` is never auto-released.
 5. The admin pages poll every 2 s to show scans and releases.
-- Starting a machine is public (customers have no account): anyone who knows a machine id can start it. A per-machine token in the QR URL is the fix if needed.
+- Starting a machine is public (customers have no account) but needs the machine's `qr_token`, so knowing or guessing an id is not enough. The token never appears in JSON; only the QR image carries it. It is a random UUID generated by Postgres (`AutoMigrate` also fills it for existing machines). QR labels printed before the token existed must be printed again.
+- Limits: the token does not expire and cannot be rotated, so someone who saw or photographed a label can start that machine from anywhere.
 - Phones cannot reach `localhost`: set `PUBLIC_URL` to the PC's LAN address (`PUBLIC_URL=http://192.168.x.x:5173 docker compose up -d api`) and use the same Wi-Fi.
 
 ### Ownership
 - A laundromat belongs to the user who created it (`laundromats.user_id`); its machines belong to the same user through the laundromat.
 - Every login-protected route only sees the caller's data: lists are filtered by `user_id`, and a laundromat or machine of someone else (or unknown) gives **404**, not 403, so ids of other users do not leak. Repository: `GetLaundromat(userID, id)`, `ListLaundromats(userID)`, `GetMachineOfUser(userID, id)`; handlers get the user from `currentUser(r)` (set by `requireLogin`).
-- Public routes (`start`, `qr.png`) use the unscoped `GetMachine`: customers are not owners.
+- Public routes (`start`, `status`) use the unscoped `GetMachine`: customers are not owners.
 - Laundromats created before this feature have `user_id NULL` and are hidden. Claim one with SQL in pgAdmin: `UPDATE laundromats SET user_id = (SELECT id FROM users WHERE email = 'you@gmail.com') WHERE user_id IS NULL;`
 
 ### Google login flow

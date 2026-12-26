@@ -33,7 +33,7 @@ Sign up, sign in and "Forgot password?" work out of the box. In dev, reset email
     SMTP_FROM=no-reply@example.com
 
 ## Endpoints
-All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/qr.png`, `/healthz` and `/docs` need `Authorization: Bearer <token>` (from `/auth/google`, `/auth/register` or `/auth/login`).
+All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/machines/{id}/start`, `/machines/{id}/status`, `/healthz` and `/docs` need `Authorization: Bearer <token>` (from `/auth/google`, `/auth/register` or `/auth/login`).
 
     POST   /auth/google                      {credential}  Google ID token -> {token,user}
     POST   /auth/register                    {email,password} -> {token,user}
@@ -52,9 +52,9 @@ All except `/auth/google`, `/auth/register`, `/auth/login`, `/auth/forgot-passwo
     GET    /machines/{id}
     PATCH  /machines/{id}/status        {status}
     PUT    /machines/{id}               {name,type,capacity_kg?}
-    POST   /machines/{id}/start         QR scan: available -> in_use, auto-free after the laundromat's cycle
+    POST   /machines/{id}/start?token=  QR scan: available -> in_use, auto-free after the laundromat's cycle
     GET    /machines/{id}/status        public: name, status, seconds left (scan page countdown)
-    GET    /machines/{id}/qr.png        QR code (phones need PUBLIC_URL=http://<LAN-IP>:5173)
+    GET    /machines/{id}/qr.png        owner only: QR code with the start token (phones need PUBLIC_URL=http://<LAN-IP>:5173)
     GET    /healthz
     GET    /docs          Swagger UI (spec at /openapi.yaml)
 

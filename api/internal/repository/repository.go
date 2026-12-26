@@ -208,11 +208,14 @@ func (d *DB) UpdateMachineStatus(ctx context.Context, id int64, s model.Status) 
 
 // StartMachine moves an `available` machine to `in_use` for its laundromat's cycle and records a usage.
 // The WHERE makes it atomic: two simultaneous scans cannot both win.
-// Returns ErrNotAvailable (with the machine) if it was busy.
-func (d *DB) StartMachine(ctx context.Context, id int64) (model.Machine, error) {
-	m, err := d.GetMachine(ctx, id) // 404 for an unknown id
+// Returns ErrNotFound for an unknown id or a wrong QR token, ErrNotAvailable (with the machine) if it was busy.
+func (d *DB) StartMachine(ctx context.Context, id int64, qrToken string) (model.Machine, error) {
+	m, err := d.GetMachine(ctx, id)
 	if err != nil {
 		return m, err
+	}
+	if qrToken != m.QRToken {
+		return model.Machine{}, ErrNotFound
 	}
 	tx, cancel := d.ctx(ctx)
 	defer cancel()
